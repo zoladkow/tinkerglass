@@ -874,6 +874,7 @@ register("adb", {
   summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky); --accept-untested: go on although the device reports another platform",
   usage: "tg adb [--serial=S] [--scan] [--yes] [--accept-untested]",
   run: async (a, out) => {
+    const accept = shows(a, "accept-untested");
     const ser = serial(a) ?? process.env.ANDROID_SERIAL;
     let usbMod: UsbModule;
     try {
@@ -881,7 +882,7 @@ register("adb", {
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }
-    const { enableAdb } = await import("../../core/src/usb.ts");
+    const { enableAdb, DeviceMismatchError } = await import("../../core/src/usb.ts");
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
     const devs = await usb.getDevices();
     const dji = devs.filter((x) => x.vendorId === device.usb.vid);
@@ -890,19 +891,24 @@ register("adb", {
     if (ser && matches.length > 1) throw new Error("several DJI USB devices match the requested serial; no device was switched");
     const d = matches.find((x) => /goggle/i.test(x.productName ?? "")) ?? matches[0];
     if (!d) throw new Error(unopenedReason(usbMod));
+    const log = progress(a, out);
+    // no out() in the device question: a --json caller gets one terminal object, the error or the result
     const r = await enableAdb(usb, {
-      log: progress(a, out),
+      log,
       pick: async () => d,
       allowScan: a.flags.has("scan"),
       confirmDevice: async (id) => {
-        out(`device reports platform "${id.reported}", this build targets "${id.expected}"; enabling ADB on another platform is untested; pass --accept-untested to go on`);
-        return a.flags.has("accept-untested");
+        if (accept) log(`device reports platform "${id.reported}", this build targets "${id.expected}"; going on (--accept-untested)`);
+        return accept;
       },
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
         out(`firmware ${fw.version ?? "unknown"} is not supported (latest supported: ${fw.latest})`);
         return a.flags.has("yes");
       },
+    }).catch((e: unknown) => {
+      if (e instanceof DeviceMismatchError) throw new Error(`${e.message}. Pass --accept-untested to go on anyway (enabling ADB on another platform is untested)`);
+      throw e;
     });
     // wait until the goggles are back in ADB mode
     let up = false, last: Error | null = null;

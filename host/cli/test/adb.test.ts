@@ -26,3 +26,17 @@ test("tg adb --serial opens only the matching DJI USB device, never a fallback",
     hook.deregister();
   }
 });
+
+test("tg adb --accept-untested takes no value and is refused before USB is opened", async () => {
+  const fake = `export class WebUSB { async getDevices() { throw Error("USB reached"); } }`;
+  const hook = registerHooks({ resolve(specifier, context, next) {
+    return specifier === "usb" ? { url: `data:text/javascript,${encodeURIComponent(fake)}`, shortCircuit: true }
+      : next(specifier, context);
+  } });
+  try {
+    await assert.rejects(commands.adb.run({ cmd: "adb", pos: [], json: false, flags: new Map([["accept-untested", "false"]]) }, () => {}),
+      { message: "--accept-untested takes no value" });
+  } finally {
+    hook.deregister();
+  }
+});

@@ -175,8 +175,8 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     log("handshake…");
     const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
     fwVersion ??= hs.firmware;
-    deviceId ??= hs.device;
-    if (hs.ok) { live = pipe; break; }
+    // the id counts only from the reply that was accepted: a partial answer on an interface that is then dropped says nothing
+    if (hs.ok) { live = pipe; deviceId = hs.device; break; }
     try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
   }
   if (!live) {
@@ -184,11 +184,20 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
   }
-  if (deviceId) log(`device reports id "${deviceId}"`);
+  log(deviceId ? `device reports id "${deviceId}"` : "device did not report an id");
   const ident = checkIdentity(deviceId);
-  if (ident.verdict === "mismatch" && !(await opts.confirmDevice?.(ident) ?? false)) {
-    try { await d.close(); } catch { /* ignore */ }
-    throw new DeviceMismatchError(ident);
+  if (ident.verdict === "mismatch") {
+    // a write to a device that left during the question would read as "switched" (sendUntilGone)
+    let gone = false;
+    const onGone = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
+    usb.addEventListener("disconnect", onGone);
+    let ok = false;
+    try { ok = (await opts.confirmDevice?.(ident)) ?? false; } finally { usb.removeEventListener("disconnect", onGone); }
+    if (gone || !ok) {
+      try { await d.close(); } catch { /* ignore */ }
+      if (gone) throw new Error("the device was disconnected while waiting for the answer; connect it again");
+      throw new DeviceMismatchError(ident);
+    }
   }
   const fw = firmwareInfo(fwVersion ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);

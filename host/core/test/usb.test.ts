@@ -68,13 +68,16 @@ test("identity: only an id that is present and different counts", () => {
 });
 
 /** A device that answers the handshake with `xml` on interface 4 and records what is written. */
-function enableRig(xml: string) {
+function enableRig(xml: string, partialFirst?: string) {
   const written: Uint8Array[] = [];
   const listeners: ((e: { device: unknown }) => void)[] = [];
   const hdr = [0x1b, 0x2a, 0x10, 0x27, 0x80, 0x00, 0x01];
-  const reply = frame([...hdr, ...new TextEncoder().encode(xml)]);
-  let reads = 0, closed = false;
-  const dev = Object.assign(fakeDevice([bulkIf(4, 4, 5)]), {
+  const replyOf = (x: string) => frame([...hdr, ...new TextEncoder().encode(x)]);
+  // with `partialFirst`, interface 4 answers that (no </dji>) and the accepted answer comes on interface 1
+  const replies = new Map<number, Uint8Array>(partialFirst === undefined ? [[5, replyOf(xml)]] : [[5, replyOf(partialFirst)], [1, replyOf(xml)]]);
+  const read = new Set<number>();
+  let closed = false;
+  const dev = Object.assign(fakeDevice(partialFirst === undefined ? [bulkIf(4, 4, 5)] : [bulkIf(4, 4, 5), bulkIf(1, 1, 1)]), {
     productName: "test device",
     async open() {}, async close() { closed = true; }, async selectConfiguration() {},
     async claimInterface() {}, async releaseInterface() {},
@@ -83,8 +86,9 @@ function enableRig(xml: string) {
       if (data[9] === 0x07) for (const l of listeners) l({ device: dev });   // the enable packet: the goggles re-enumerate
       return { status: "ok" };
     },
-    async transferIn() {
-      if (reads++ === 0) return { status: "ok", data: new DataView(reply.buffer, reply.byteOffset, reply.byteLength) };
+    async transferIn(ep: number) {
+      const reply = replies.get(ep);
+      if (reply && !read.has(ep)) { read.add(ep); return { status: "ok", data: new DataView(reply.buffer, reply.byteOffset, reply.byteLength) }; }
       return new Promise(() => {});
     },
   });
@@ -93,7 +97,8 @@ function enableRig(xml: string) {
     removeEventListener: () => {},
   } as unknown as USB;
   const enableSent = () => written.some((p) => p[9] === 0x07);
-  return { dev: dev as unknown as USBDevice, usb, enableSent, closed: () => closed };
+  const disconnect = () => { for (const l of listeners) l({ device: dev }); };
+  return { dev: dev as unknown as USBDevice, usb, enableSent, closed: () => closed, disconnect };
 }
 const xmlWith = (id: string | null) => `<dji><device${id === null ? "" : ` id="${id}"`} formal="01.00.1600"/></dji>`;
 
@@ -130,12 +135,39 @@ test("an accepted mismatch goes on and reports the id", async () => {
 test("the expected platform and a missing id are not asked about", async () => {
   for (const id of [contract.platform, null]) {
     const r = enableRig(xmlWith(id));
+    const lines: string[] = [];
     const res = await enableAdb(r.usb, {
-      log: () => {}, pick: async () => r.dev,
+      log: (s) => lines.push(s), pick: async () => r.dev,
       confirmDevice: async () => { assert.fail("must not ask"); },
       confirmFirmware: async () => true,
     });
     assert.equal(r.enableSent(), true);
     assert.equal(res.deviceId, id ?? undefined);
+    // a missing id is said, not skipped
+    assert.ok(lines.some((l) => l === (id ? `device reports id "${id}"` : "device did not report an id")), lines.join("|"));
   }
+});
+
+test("the id counts only from the accepted reply, not from an earlier partial one", async () => {
+  const partial = (id: string) => `<dji><device id="${id}" formal="01.00.1600"`;   // no </dji>: rejected
+  // a partial answer claiming the expected platform must not hide the accepted answer's mismatch
+  const a = enableRig(xmlWith("zv000"), partial(contract.platform));
+  let asked: string | undefined;
+  const res = await enableAdb(a.usb, { log: () => {}, pick: async () => a.dev, confirmDevice: async (id) => { asked = id.reported; return true; }, confirmFirmware: async () => true });
+  assert.equal(asked, "zv000");
+  assert.equal(res.deviceId, "zv000");
+  // and a partial mismatch must not ask when the accepted answer matches
+  const b = enableRig(xmlWith(contract.platform), partial("zv000"));
+  await enableAdb(b.usb, { log: () => {}, pick: async () => b.dev, confirmDevice: async () => { assert.fail("must not ask"); }, confirmFirmware: async () => true });
+  assert.equal(b.enableSent(), true);
+});
+
+test("a device that leaves while the question is open is not sent the enable packet", async () => {
+  const r = enableRig(xmlWith("zv000"));
+  await assert.rejects(
+    enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => { r.disconnect(); return true; }, confirmFirmware: async () => true }),
+    /disconnected while waiting/,
+  );
+  assert.equal(r.enableSent(), false);
+  assert.equal(r.closed(), true);
 });

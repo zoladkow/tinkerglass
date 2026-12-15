@@ -40,3 +40,14 @@ test("parses the firmware version from a fragmented handshake answer", () => {
   assert.equal(r.firmware, "01.00.1600");
   assert.equal(r.device, "wm170");
 });
+
+test("handshake text is printable and bounded before it reaches a terminal", () => {
+  // no framing, so the raw fallback is used: control bytes must not survive
+  const raw = new TextEncoder().encode('<dji><device id="zv0\x1b[31mX\x07" formal="01.00\x001600"/></dji>');
+  const r = parseHandshake(raw);
+  assert.equal(r.device, "zv0?[31mX?");
+  assert.equal(r.firmware, "01.00?1600");
+  assert.doesNotMatch(`${r.device}${r.firmware}`, /[^\x20-\x7e]/);
+  const long = parseHandshake(new TextEncoder().encode(`<dji><device id="${"a".repeat(200)}"/></dji>`));
+  assert.equal(long.device?.length, 64);
+});

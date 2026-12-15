@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { AdbDaemonTransport } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { AdbGoggles } from "#core/goggles.ts";
-import { HANDSHAKE_MS, WebAdbDevice } from "../src/lib/webadb.ts";
+import { device as contract } from "#core/contract.ts";
+import { HANDSHAKE_MS, WebAdbDevice, pickedUnit } from "../src/lib/webadb.ts";
 
 test("an in-place WebADB reconnect cannot swap the goggles behind revealed settings", async (t) => {
   const opened: string[] = [];
@@ -73,4 +74,27 @@ test("an ADB handshake that gets no answer is tried once more on a reset connect
   await unanswered(2);
   await assert.rejects(second, /did not answer/);
   assert.equal(calls.at(-1), "close");
+});
+
+test("a bound connect adopts the unit that was picked, not another granted device", async (t) => {
+  const opened: string[] = [];
+  const usb = (serial: string) => ({ serial, raw: { vendorId: 1, serialNumber: serial }, async connect() { opened.push(serial); } });
+  const other = usb("unit-other"), picked = usb("unit-picked");
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: { async getDevices() { return [other, picked]; } } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  t.mock.method(AdbDaemonTransport, "authenticate", async ({ serial }: { serial: string }) => ({ serial, clientFeatures: [], async close() {} }));
+  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => ({ code: 0, out: cmd.startsWith("getenforce") ? "Permissive" : "" }));
+
+  await assert.rejects(WebAdbDevice.connect(false, { vendorId: 1, serialNumber: "unit-missing" }), /not in ADB mode/);
+  assert.deepEqual(opened, []);
+  const dev = await WebAdbDevice.connect(false, { vendorId: 1, serialNumber: "unit-picked" });
+  assert.equal(dev.adb.serial, "unit-picked");
+  assert.deepEqual(opened, ["unit-picked"]);
+});
+
+test("pickedUnit binds only when the device advertised a serial", () => {
+  assert.equal(pickedUnit(undefined), undefined);
+  assert.equal(pickedUnit(""), undefined);
+  assert.deepEqual(pickedUnit("unit-1"), { vendorId: contract.usb.vid, serialNumber: "unit-1" });
 });

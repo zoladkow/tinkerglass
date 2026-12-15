@@ -17,11 +17,19 @@ function manager() {
   return m;
 }
 
-export function sameUsbDevice(a: USBDevice, b: USBDevice): boolean {
+/** What names one unit across a USB re-enumeration: its handle, or the vendor id and serial string. */
+export type UsbIdentity = Pick<USBDevice, "vendorId" | "serialNumber">;
+
+/** The unit `enableAdb` picked, by serial; undefined when it advertised none (then nothing can bind). */
+export function pickedUnit(serial: string | undefined): UsbIdentity | undefined {
+  return serial ? { vendorId: contract.usb.vid, serialNumber: serial } : undefined;
+}
+
+export function sameUsbDevice(a: UsbIdentity, b: UsbIdentity): boolean {
   return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);
 }
 
-export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonWebUsbDevice | undefined> {
+export async function grantedAdbDevice(expected?: UsbIdentity): Promise<AdbDaemonWebUsbDevice | undefined> {
   const devices = await manager().getDevices({ filters });
   if (!expected) return devices[0];
   const same = devices.find((d) => d.raw === expected);
@@ -101,7 +109,7 @@ export class WebAdbDevice implements Device {
   }
 
   /** Connect to a granted device, or ask the user to pick one (needs a click). */
-  static async connect(pick: boolean, expected?: USBDevice): Promise<WebAdbDevice> {
+  static async connect(pick: boolean, expected?: UsbIdentity): Promise<WebAdbDevice> {
     let d = await grantedAdbDevice(expected);
     if (!d && pick && !expected) d = await manager().requestDevice({ filters });
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");

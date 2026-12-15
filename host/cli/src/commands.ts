@@ -882,7 +882,7 @@ register("adb", {
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }
-    const { enableAdb, DeviceMismatchError } = await import("../../core/src/usb.ts");
+    const { enableAdb, DeviceMismatchError, withoutSerial } = await import("../../core/src/usb.ts");
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
     const devs = await usb.getDevices();
     const dji = devs.filter((x) => x.vendorId === device.usb.vid);
@@ -910,13 +910,15 @@ register("adb", {
       if (e instanceof DeviceMismatchError) throw new Error(`${e.message}. Pass --accept-untested to go on anyway (enabling ADB on another platform is untested)`);
       throw e;
     });
-    // wait until the goggles are back in ADB mode
+    // wait until the goggles are back in ADB mode: the unit that was picked (by the serial it advertised), not
+    // whichever ADB device is there
+    const want = ser ?? r.serial;
     let up = false, last: Error | null = null;
     for (let i = 0; i < 20 && !up; i++) {
-      try { await connectDevice(ser); up = true; } catch (e) { last = e as Error; await sleep(1000); }
+      try { await connectDevice(want); up = true; } catch (e) { last = e as Error; await sleep(1000); }
     }
-    if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
-    out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...r });
+    if (!up) throw new Error(`ADB did not come up${!ser && r.serial ? " for the unit that was switched (adb devices lists it under another serial?)" : last ? `: ${last.message}` : " (adb devices)"}`);
+    out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...withoutSerial(r) });
     return 0;
   },
 });

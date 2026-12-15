@@ -13,7 +13,15 @@ export interface EnableResult {
   deviceName?: string | null;
   /** the `id=` the handshake reported (a platform code such as zv902), when it answered */
   deviceId?: string;
+  /** The picked unit's USB serial string, to bind the step after the switch to this unit. In memory
+   * only: never log it or put it in a result that is printed (see withoutSerial). */
+  serial?: string;
   cmdId?: number;
+}
+
+/** The result without the unit's serial, for output. */
+export function withoutSerial({ serial: _serial, ...rest }: EnableResult): Omit<EnableResult, "serial"> {
+  return rest;
 }
 
 /** What the handshake says the device is, against the platform this build targets. */
@@ -157,7 +165,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   if (adbInterfacePresent(d)) {
     try { await d.close(); } catch { /* ignore */ }
     log("ADB is already enabled");
-    return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
+    return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName, serial: d.serialNumber ?? undefined };
   }
 
   const probe = enablePlan(firmware.adb_cmd_id, []);
@@ -216,5 +224,5 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   try { await d.close(); } catch { /* re-enumerating */ }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
-  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, deviceId, cmdId };
+  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, deviceId, serial: d.serialNumber ?? undefined, cmdId };
 }

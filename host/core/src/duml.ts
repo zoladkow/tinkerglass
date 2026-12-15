@@ -111,7 +111,8 @@ function attr(s: string, key: string): string | undefined {
   if (i < 0) return undefined;
   const rest = s.slice(i + key.length);
   const end = rest.indexOf('"');
-  return end < 0 ? undefined : rest.slice(0, end).trim() || undefined;
+  // device-supplied text reaches logs, prompts and terminals: printable ASCII only, bounded
+  return end < 0 ? undefined : rest.slice(0, end).replace(/[^\x20-\x7e]/g, "?").trim().slice(0, 64) || undefined;
 }
 
 /** Device id and formal firmware version from the handshake answer. */

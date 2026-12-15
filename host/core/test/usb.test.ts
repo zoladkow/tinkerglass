@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enablePlan, frame } from "../src/duml.ts";
 import { device as contract, firmware } from "../src/contract.ts";
-import { checkIdentity, DeviceMismatchError, enableAdb, resolvePipes } from "../src/usb.ts";
+import { checkIdentity, DeviceMismatchError, enableAdb, resolvePipes, withoutSerial } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -78,7 +78,7 @@ function enableRig(xml: string, partialFirst?: string) {
   const read = new Set<number>();
   let closed = false;
   const dev = Object.assign(fakeDevice(partialFirst === undefined ? [bulkIf(4, 4, 5)] : [bulkIf(4, 4, 5), bulkIf(1, 1, 1)]), {
-    productName: "test device",
+    productName: "test device", serialNumber: "unit-1",   // made up
     async open() {}, async close() { closed = true; }, async selectConfiguration() {},
     async claimInterface() {}, async releaseInterface() {},
     async transferOut(_ep: number, data: Uint8Array) {
@@ -130,6 +130,10 @@ test("an accepted mismatch goes on and reports the id", async () => {
   const res = await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async () => true });
   assert.equal(r.enableSent(), true);
   assert.equal(res.deviceId, "zv000");
+  // the picked unit's serial is returned for binding the next step, and left out of what is printed
+  assert.equal(res.serial, "unit-1");
+  assert.equal("serial" in withoutSerial(res), false);
+  assert.doesNotMatch(JSON.stringify(withoutSerial(res)), /unit-1/);
 });
 
 test("the expected platform and a missing id are not asked about", async () => {

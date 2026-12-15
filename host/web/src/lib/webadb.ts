@@ -108,10 +108,11 @@ export class WebAdbDevice implements Device {
     this.label = `USB ${serial}`;
   }
 
-  /** Connect to a granted device, or ask the user to pick one (needs a click). */
+  /** Connect to a granted device, or ask the user to pick one (needs a click). A pick never reuses a
+   * grant on its own: it takes the granted unit that matches `expected`, else shows the chooser. */
   static async connect(pick: boolean, expected?: UsbIdentity): Promise<WebAdbDevice> {
-    let d = await grantedAdbDevice(expected);
-    if (!d && pick && !expected) d = await manager().requestDevice({ filters });
+    let d = pick && !expected ? undefined : await grantedAdbDevice(expected);
+    if (!d && pick) d = await manager().requestDevice({ filters });
     if (!d) throw new Error(expected ? "the connected goggles are not in ADB mode" : "no goggles in ADB mode");
     const dev = new WebAdbDevice(await open(d), d.serial, d.raw);
     try { await connected(dev); } catch (e) { await dev.close(); throw e; }

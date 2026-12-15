@@ -98,3 +98,33 @@ test("pickedUnit binds only when the device advertised a serial", () => {
   assert.equal(pickedUnit(""), undefined);
   assert.deepEqual(pickedUnit("unit-1"), { vendorId: contract.usb.vid, serialNumber: "unit-1" });
 });
+
+test("a pick click never reuses a grant on its own: the matching unit, else the chooser", async (t) => {
+  const opened: string[] = [];
+  const usb = (serial: string) => ({ serial, raw: { vendorId: 1, serialNumber: serial }, async connect() { opened.push(serial); } });
+  const granted = usb("unit-granted"), chosen = usb("unit-chosen");
+  let chooser = 0;
+  const saved = Object.getOwnPropertyDescriptor(AdbDaemonWebUsbDeviceManager, "BROWSER")!;
+  Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", { value: {
+    async getDevices() { return [granted]; },
+    async requestDevice() { chooser++; return chosen; },
+  } });
+  t.after(() => Object.defineProperty(AdbDaemonWebUsbDeviceManager, "BROWSER", saved));
+  t.mock.method(AdbDaemonTransport, "authenticate", async ({ serial }: { serial: string }) => ({ serial, clientFeatures: [], async close() {} }));
+  t.mock.method(WebAdbDevice.prototype, "sh", async (cmd: string) => ({ code: 0, out: cmd.startsWith("getenforce") ? "Permissive" : "" }));
+
+  // no expected unit: the chooser, not the first grant
+  assert.equal((await WebAdbDevice.connect(true)).adb.serial, "unit-chosen");
+  assert.equal(chooser, 1);
+  assert.deepEqual(opened, ["unit-chosen"]);
+  // an expected unit that is not granted: the chooser again, the unmatched grant stays closed
+  opened.length = 0;
+  assert.equal((await WebAdbDevice.connect(true, { vendorId: 1, serialNumber: "unit-expected" })).adb.serial, "unit-chosen");
+  assert.equal(chooser, 2);
+  assert.deepEqual(opened, ["unit-chosen"]);
+  // an expected unit that is granted: that one, no chooser
+  opened.length = 0;
+  assert.equal((await WebAdbDevice.connect(true, { vendorId: 1, serialNumber: "unit-granted" })).adb.serial, "unit-granted");
+  assert.equal(chooser, 2);
+  assert.deepEqual(opened, ["unit-granted"]);
+});

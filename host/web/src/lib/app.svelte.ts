@@ -33,7 +33,7 @@ import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
-import { WebAdbDevice, grantedAdbDevice, pickedUnit, sameUsbDevice } from "./webadb.ts";
+import { WebAdbDevice, grantedAdbDevice, pickedUnit, sameUsbDevice, type UsbIdentity } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
@@ -111,6 +111,8 @@ class App {
   deviceQuestion = $state<{ id: DeviceIdentity; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
+  /** the unit the ADB enable was sent to: the "Choose the goggles" retry stays with it */
+  private expectedUnit: UsbIdentity | undefined;
 
   /** the status poll (see HEALTH_MS); runs while a connection is open */
   private healthTimer: ReturnType<typeof setInterval> | undefined;
@@ -368,6 +370,7 @@ class App {
     this.screen = "connecting";
     this.stage = "usb";
     this.needClick = false;
+    this.expectedUnit = undefined;
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
@@ -386,7 +389,7 @@ class App {
         this.log("waiting for the goggles to come back in ADB mode…");
         // they re-enumerate within a few seconds; look twice a second. Only the unit that was picked
         // counts (by its serial), not another granted DJI device that shows up meanwhile
-        const unit = pickedUnit(r.serial);
+        const unit = this.expectedUnit = pickedUnit(r.serial);
         for (let i = 0; i < 30 && !dev; i++) {
           await sleep(500);
           try { if (await grantedAdbDevice(unit)) dev = await WebAdbDevice.connect(false, unit); } catch { /* settling */ }
@@ -403,7 +406,7 @@ class App {
 
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {
-    this.dev = await WebAdbDevice.connect(true);
+    this.dev = await WebAdbDevice.connect(true, this.expectedUnit);
     this.needClick = false;
     this.screen = "connecting";
     try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
@@ -1065,6 +1068,7 @@ class App {
     this.error = null;
     this.status = null;
     this.fwAccepted = false;
+    this.expectedUnit = undefined;
     connection.connected = false;
     connection.enforcing = null;
     this.setFw(null);

@@ -81,16 +81,24 @@ export class AdbDevice implements Device {
   }
 }
 
+/** Which online transport to use. A wanted serial must be online under exactly that string (others are
+ *  ignored, nothing else is guessed); with none wanted, exactly one transport must be online. */
+export function chooseTransport(all: { serial: string; state: string }[], want?: string): string {
+  const devs = all.filter((d) => d.state === "device");
+  if (want) {
+    if (!devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
+    return want;
+  }
+  if (!devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
+  if (devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
+  return devs[0].serial;
+}
+
 /** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL), made permissive
  *  where the firmware allows it (selinux.ts). */
 export async function connectDevice(serial?: string): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
-  const want = serial ?? process.env.ANDROID_SERIAL;
-  const devs = (await adbDevices()).filter((d) => d.state === "device");
-  if (want && !devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
-  if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
-  if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
-  const dev = new AdbDevice(want ?? devs[0].serial);
+  const dev = new AdbDevice(chooseTransport(await adbDevices(), serial ?? process.env.ANDROID_SERIAL));
   await connected(dev);
   if (!dev.permissive) process.stderr.write(`warning: ${stayedEnforcing(dev.firmware)}\n`);
   return dev;

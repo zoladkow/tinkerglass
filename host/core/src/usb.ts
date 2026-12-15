@@ -32,12 +32,16 @@ export interface DeviceIdentity {
   verdict: "match" | "mismatch" | "unknown";
 }
 
+const SHOWN_MAX = 64;
+/** Device-supplied text as it is shown (log, prompt, result): bounded. Never compare this, only show it. */
+const shown = (s: string) => (s.length > SHOWN_MAX ? `${s.slice(0, SHOWN_MAX - 3)}...` : s);
+
 /** `unknown` (no id, or nothing readable) is never a reason to stop: the id of a real unit is only
  * known where someone has read it, so only an id that is present and different counts. */
 export function checkIdentity(reported: string | undefined, expected: string = contract.platform): DeviceIdentity {
   const id = reported?.trim();
   if (!id) return { expected, verdict: "unknown" };
-  return { reported: id, expected, verdict: id === expected ? "match" : "mismatch" };
+  return { reported: shown(id), expected, verdict: id === expected ? "match" : "mismatch" };
 }
 
 export interface EnableOpts {
@@ -192,7 +196,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
   }
-  log(deviceId ? `device reports id "${deviceId}"` : "device did not report an id");
+  log(deviceId ? `device reports id "${shown(deviceId)}"` : "device did not report an id");
   const ident = checkIdentity(deviceId);
   if (ident.verdict === "mismatch") {
     // a write to a device that left during the question would read as "switched" (sendUntilGone)
@@ -207,7 +211,8 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
       throw new DeviceMismatchError(ident);
     }
   }
-  const fw = firmwareInfo(fwVersion ?? null);
+  // no real version string is this long: an overlong one is no version, not a clipped one
+  const fw = firmwareInfo(fwVersion && fwVersion.length <= SHOWN_MAX ? fwVersion : null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {
     try { await d.close(); } catch { /* ignore */ }
@@ -224,5 +229,5 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   try { await d.close(); } catch { /* re-enumerating */ }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
-  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, deviceId, serial: d.serialNumber ?? undefined, cmdId };
+  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, deviceId: deviceId === undefined ? undefined : shown(deviceId), serial: d.serialNumber ?? undefined, cmdId };
 }

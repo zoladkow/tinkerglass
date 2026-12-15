@@ -65,6 +65,19 @@ test("identity: only an id that is present and different counts", () => {
   // unreadable or odd ids are never a reason to stop, nor a match
   for (const odd of [undefined, "", "   "]) assert.equal(checkIdentity(odd).verdict, "unknown");
   assert.equal(checkIdentity(contract.platform.toUpperCase()).verdict, "mismatch");
+  // a long id is never clipped into a match; only what is shown is bounded
+  const long = checkIdentity(`${contract.platform}${" ".repeat(100)}x`);
+  assert.equal(long.verdict, "mismatch");
+  assert.ok((long.reported ?? "").length <= 64);
+});
+
+test("an overlong id and an overlong firmware string are neither a match nor a real version", async () => {
+  const r = enableRig(`<dji><device id="${contract.platform}${" ".repeat(100)}x" formal="01.00.1600${" ".repeat(100)}x"/></dji>`);
+  let asked: string | undefined;
+  const res = await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async (id) => { asked = id.reported; return true; },
+    confirmFirmware: async (fw) => { assert.equal(fw.version, null); assert.equal(fw.status, "unknown"); return true; } });
+  assert.ok(asked !== undefined && asked.length <= 64);
+  assert.ok((res.deviceId ?? "").length <= 64);
 });
 
 /** A device that answers the handshake with `xml` on interface 4 and records what is written. */

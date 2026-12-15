@@ -48,6 +48,7 @@ test("handshake text is printable and bounded before it reaches a terminal", () 
   assert.equal(r.device, "zv0?[31mX?");
   assert.equal(r.firmware, "01.00?1600");
   assert.doesNotMatch(`${r.device}${r.firmware}`, /[^\x20-\x7e]/);
+  // the parser keeps the whole value: what is compared must not be a clipped one
   const long = parseHandshake(new TextEncoder().encode(`<dji><device id="${"a".repeat(200)}"/></dji>`));
-  assert.equal(long.device?.length, 64);
+  assert.equal(long.device?.length, 200);
 });

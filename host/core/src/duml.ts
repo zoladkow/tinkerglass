@@ -111,8 +111,9 @@ function attr(s: string, key: string): string | undefined {
   if (i < 0) return undefined;
   const rest = s.slice(i + key.length);
   const end = rest.indexOf('"');
-  // device-supplied text reaches logs, prompts and terminals: printable ASCII only, bounded
-  return end < 0 ? undefined : rest.slice(0, end).replace(/[^\x20-\x7e]/g, "?").trim().slice(0, 64) || undefined;
+  // device-supplied text reaches logs, prompts and terminals: printable ASCII only. Not shortened here:
+  // what is compared must be the whole value (a clipped one could equal a real id); callers bound what they show.
+  return end < 0 ? undefined : rest.slice(0, end).replace(/[^\x20-\x7e]/g, "?").trim() || undefined;
 }
 
 /** Device id and formal firmware version from the handshake answer. */

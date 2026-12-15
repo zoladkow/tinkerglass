@@ -3,6 +3,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { device } from "../../core/src/contract.ts";
 import "../src/commands.ts";
+import { chooseTransport } from "../src/adb.ts";
 import { commands } from "../src/registry.ts";
 
 test("tg adb --serial opens only the matching DJI USB device, never a fallback", async () => {
@@ -39,4 +40,14 @@ test("tg adb --accept-untested takes no value and is refused before USB is opene
   } finally {
     hook.deregister();
   }
+});
+
+test("transport choice: a wanted serial wins among several, an absent one fails closed, no selector stays strict", () => {
+  const on = (...s: string[]) => s.map((serial) => ({ serial, state: "device" }));
+  assert.equal(chooseTransport(on("unit-a", "unit-b"), "unit-b"), "unit-b");
+  assert.throws(() => chooseTransport(on("unit-a"), "unit-b"), /device unit-b not connected/);
+  assert.throws(() => chooseTransport([{ serial: "unit-b", state: "offline" }, ...on("unit-a")], "unit-b"), /not connected/);
+  assert.throws(() => chooseTransport(on("unit-a", "unit-b")), /several ADB devices/);
+  assert.throws(() => chooseTransport([]), /no ADB device/);
+  assert.equal(chooseTransport(on("unit-a")), "unit-a");
 });

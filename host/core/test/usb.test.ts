@@ -1,10 +1,11 @@
 /// <reference types="w3c-web-usb" />
-// The DUML pipe follows interface 4's own endpoints in every USB mode.
+// The DUML pipe follows interface 4's own endpoints in every USB mode; the device identity is
+// checked after the handshake and before anything is enabled.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { enablePlan } from "../src/duml.ts";
-import { firmware } from "../src/contract.ts";
-import { resolvePipes } from "../src/usb.ts";
+import { enablePlan, frame } from "../src/duml.ts";
+import { device as contract, firmware } from "../src/contract.ts";
+import { checkIdentity, DeviceMismatchError, enableAdb, resolvePipes } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -54,4 +55,87 @@ test("an older tinkerglass layout: interface 4 keeps DUML but its endpoints move
     bulkIf(8, 9, 9, [0xff, 0x42, 1]), bulkIf(9, 10, 10, [0xff, 0x54, 3]),
   ]);
   assert.deepEqual(resolvePipes(d, ports)[0], { iface: 4, epOut: 5, epIn: 5 });
+});
+
+test("identity: only an id that is present and different counts", () => {
+  assert.equal(checkIdentity(contract.platform).verdict, "match");
+  assert.equal(checkIdentity(` ${contract.platform} `).verdict, "match");
+  assert.equal(checkIdentity("zv000").verdict, "mismatch");
+  assert.equal(checkIdentity("zv000").reported, "zv000");
+  // unreadable or odd ids are never a reason to stop, nor a match
+  for (const odd of [undefined, "", "   "]) assert.equal(checkIdentity(odd).verdict, "unknown");
+  assert.equal(checkIdentity(contract.platform.toUpperCase()).verdict, "mismatch");
+});
+
+/** A device that answers the handshake with `xml` on interface 4 and records what is written. */
+function enableRig(xml: string) {
+  const written: Uint8Array[] = [];
+  const listeners: ((e: { device: unknown }) => void)[] = [];
+  const hdr = [0x1b, 0x2a, 0x10, 0x27, 0x80, 0x00, 0x01];
+  const reply = frame([...hdr, ...new TextEncoder().encode(xml)]);
+  let reads = 0, closed = false;
+  const dev = Object.assign(fakeDevice([bulkIf(4, 4, 5)]), {
+    productName: "test device",
+    async open() {}, async close() { closed = true; }, async selectConfiguration() {},
+    async claimInterface() {}, async releaseInterface() {},
+    async transferOut(_ep: number, data: Uint8Array) {
+      written.push(Uint8Array.from(data));
+      if (data[9] === 0x07) for (const l of listeners) l({ device: dev });   // the enable packet: the goggles re-enumerate
+      return { status: "ok" };
+    },
+    async transferIn() {
+      if (reads++ === 0) return { status: "ok", data: new DataView(reply.buffer, reply.byteOffset, reply.byteLength) };
+      return new Promise(() => {});
+    },
+  });
+  const usb = {
+    addEventListener: (_t: string, l: (e: { device: unknown }) => void) => { listeners.push(l); },
+    removeEventListener: () => {},
+  } as unknown as USB;
+  const enableSent = () => written.some((p) => p[9] === 0x07);
+  return { dev: dev as unknown as USBDevice, usb, enableSent, closed: () => closed };
+}
+const xmlWith = (id: string | null) => `<dji><device${id === null ? "" : ` id="${id}"`} formal="01.00.1600"/></dji>`;
+
+test("a device reporting another platform is refused before the enable packet", async () => {
+  const r = enableRig(xmlWith("zv000"));
+  let asked = 0, fwAsked = 0;
+  await assert.rejects(
+    enableAdb(r.usb, {
+      log: () => {}, pick: async () => r.dev,
+      confirmDevice: async (id) => { asked++; assert.equal(id.reported, "zv000"); assert.equal(id.expected, contract.platform); return false; },
+      confirmFirmware: async () => { fwAsked++; return true; },
+    }),
+    DeviceMismatchError,
+  );
+  assert.equal(asked, 1);
+  assert.equal(fwAsked, 0);
+  assert.equal(r.enableSent(), false);
+  assert.equal(r.closed(), true);
+});
+
+test("without a confirmDevice hook a mismatch is refused", async () => {
+  const r = enableRig(xmlWith("zv000"));
+  await assert.rejects(enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmFirmware: async () => true }), DeviceMismatchError);
+  assert.equal(r.enableSent(), false);
+});
+
+test("an accepted mismatch goes on and reports the id", async () => {
+  const r = enableRig(xmlWith("zv000"));
+  const res = await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async () => true });
+  assert.equal(r.enableSent(), true);
+  assert.equal(res.deviceId, "zv000");
+});
+
+test("the expected platform and a missing id are not asked about", async () => {
+  for (const id of [contract.platform, null]) {
+    const r = enableRig(xmlWith(id));
+    const res = await enableAdb(r.usb, {
+      log: () => {}, pick: async () => r.dev,
+      confirmDevice: async () => { assert.fail("must not ask"); },
+      confirmFirmware: async () => true,
+    });
+    assert.equal(r.enableSent(), true);
+    assert.equal(res.deviceId, id ?? undefined);
+  }
 });

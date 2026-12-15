@@ -4,6 +4,7 @@
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import Connect from "#web/components/Connect.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
+  import DeviceDialog from "#web/components/DeviceDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
@@ -91,7 +92,7 @@ pnpm install
   {/if}
 </section>
 
-{#if app.fwQuestion}<FirmwareDialog />{/if}
+{#if app.deviceQuestion}<DeviceDialog />{:else if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }

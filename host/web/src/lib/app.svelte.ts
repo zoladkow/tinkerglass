@@ -28,7 +28,7 @@ import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
-import { enableAdb, UsbClaimError } from "#core/usb.ts";
+import { enableAdb, UsbClaimError, type DeviceIdentity } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -107,6 +107,8 @@ class App {
   lost = $state(false);
   /** pending firmware question: the flow waits for the user's answer */
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
+  /** pending device question (the handshake reported another platform): the flow waits for the answer */
+  deviceQuestion = $state<{ id: DeviceIdentity; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
   fwAccepted = $state(false);
 
@@ -374,6 +376,7 @@ class App {
         const r = await enableAdb(navigator.usb, {
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
+          confirmDevice: (id) => this.askDevice(id),
           confirmFirmware: (fw) => fw.status === "supported" ? Promise.resolve(true) : this.askFirmware(fw, "connect"),
         });
         this.setFw(r.alreadyEnabled ? null : r.firmware);
@@ -433,6 +436,16 @@ class App {
     return new Promise((resolve) => {
       this.fwQuestion = { fw, when, answer: (ok) => { this.fwQuestion = null; if (ok) this.fwAccepted = true; resolve(ok); } };
     });
+  }
+
+  private askDevice(id: DeviceIdentity): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.deviceQuestion = { id, answer: (ok) => { this.deviceQuestion = null; resolve(ok); } };
+    });
+  }
+
+  answerDevice(ok: boolean) {
+    this.deviceQuestion?.answer(ok);
   }
 
   answerFirmware(ok: boolean) {

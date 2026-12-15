@@ -871,8 +871,8 @@ async function stdoutErrors(a: Args, run: () => Promise<number>): Promise<number
 }
 
 register("adb", {
-  summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky)",
-  usage: "tg adb [--serial=S] [--scan] [--yes]",
+  summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky); --accept-untested: go on although the device reports another platform",
+  usage: "tg adb [--serial=S] [--scan] [--yes] [--accept-untested]",
   run: async (a, out) => {
     const ser = serial(a) ?? process.env.ANDROID_SERIAL;
     let usbMod: UsbModule;
@@ -894,6 +894,10 @@ register("adb", {
       log: progress(a, out),
       pick: async () => d,
       allowScan: a.flags.has("scan"),
+      confirmDevice: async (id) => {
+        out(`device reports platform "${id.reported}", this build targets "${id.expected}"; enabling ADB on another platform is untested; pass --accept-untested to go on`);
+        return a.flags.has("accept-untested");
+      },
       confirmFirmware: async (fw) => {
         if (fw.status === "supported") return true;
         out(`firmware ${fw.version ?? "unknown"} is not supported (latest supported: ${fw.latest})`);

@@ -130,6 +130,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Schema 3 platform / firmware compatibility gate | host-tested, including rejection before device operations; uses the build's fixed platform target, not device detection; **not yet validated** on hardware |
 | Retaining declared screenshots from local mod ZIPs across installs | host-tested; **not yet validated** on hardware |
 | ADB enable over DUML (`tg adb`) | **validated on hardware** |
+| Device identity check before the ADB enable (the handshake's `id=` against the contract's `platform`; web dialog, `tg adb --accept-untested`) | host-tested with a fake USB device; **not validated on hardware**: what a Goggles 3 reports in `id=` is not confirmed, so a mismatch asks and never refuses outright, and a missing `id=` only logs |
 | SELinux mode detection and the host's permissive switch (busybox `devmem`) | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | `tgd boot`'s permissive switch (I8) | **validated on hardware** (a normal boot switches before the modded UI; a charger boot and a BACK-bypassed boot write nothing and stay enforcing); host-tested against a fake `/dev/mem` |
 | RAM install: tgd mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |

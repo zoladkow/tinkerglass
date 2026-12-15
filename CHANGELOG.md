@@ -50,6 +50,12 @@ Newest first.
 - Syncs `<run>/ui/palette` via `tg_ui_load_palette`, coloring the console live and restoring the
   original palette when removed.
 
+### Added
+
+- Connect: when the DUML handshake reports another platform than the contract's (`device.platform`), the
+  web app asks and `tg adb` stops (`--accept-untested` goes on) before ADB is enabled; the id the goggles
+  report is logged and returned as `deviceId`.
+
 ## 0.4.0 - 2026-12-14
 
 ### Added

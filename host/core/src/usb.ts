@@ -11,7 +11,25 @@ export interface EnableResult {
   alreadyEnabled: boolean;
   firmware: FirmwareInfo;
   deviceName?: string | null;
+  /** the `id=` the handshake reported (a platform code such as zv902), when it answered */
+  deviceId?: string;
   cmdId?: number;
+}
+
+/** What the handshake says the device is, against the platform this build targets. */
+export interface DeviceIdentity {
+  /** `id=` from the handshake, if it gave one */
+  reported?: string;
+  expected: string;
+  verdict: "match" | "mismatch" | "unknown";
+}
+
+/** `unknown` (no id, or nothing readable) is never a reason to stop: the id of a real unit is only
+ * known where someone has read it, so only an id that is present and different counts. */
+export function checkIdentity(reported: string | undefined, expected: string = contract.platform): DeviceIdentity {
+  const id = reported?.trim();
+  if (!id) return { expected, verdict: "unknown" };
+  return { reported: id, expected, verdict: id === expected ? "match" : "mismatch" };
 }
 
 export interface EnableOpts {
@@ -20,6 +38,9 @@ export interface EnableOpts {
   pick?: () => Promise<USBDevice>;
   /** Called after the handshake; return false to stop before enabling. */
   confirmFirmware: (fw: FirmwareInfo) => Promise<boolean>;
+  /** Called after the handshake, before the firmware question, when the device reports another
+   * platform than this build targets; return false to stop. Without it such a device is refused. */
+  confirmDevice?: (id: DeviceIdentity) => Promise<boolean>;
   allowScan?: boolean;
 }
 
@@ -29,6 +50,15 @@ export class UsbClaimError extends Error {
     super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles`);
     this.name = "UsbClaimError";
     this.reason = reason;
+  }
+}
+
+export class DeviceMismatchError extends Error {
+  readonly identity: DeviceIdentity;
+  constructor(identity: DeviceIdentity) {
+    super(`this device reports platform "${identity.reported}", not the "${identity.expected}" this build targets; stopped before enabling ADB`);
+    this.name = "DeviceMismatchError";
+    this.identity = identity;
   }
 }
 
@@ -133,6 +163,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   const probe = enablePlan(firmware.adb_cmd_id, []);
   let live: Pipe | undefined;
   let fwVersion: string | undefined;
+  let deviceId: string | undefined;
   let claimed = 0;
   let claimErr: string | undefined;
   for (const pipe of resolvePipes(d, probe.ports)) {
@@ -144,6 +175,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     log("handshake…");
     const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
     fwVersion ??= hs.firmware;
+    deviceId ??= hs.device;
     if (hs.ok) { live = pipe; break; }
     try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
   }
@@ -151,6 +183,12 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     try { await d.close(); } catch { /* ignore */ }
     if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
+  }
+  if (deviceId) log(`device reports id "${deviceId}"`);
+  const ident = checkIdentity(deviceId);
+  if (ident.verdict === "mismatch" && !(await opts.confirmDevice?.(ident) ?? false)) {
+    try { await d.close(); } catch { /* ignore */ }
+    throw new DeviceMismatchError(ident);
   }
   const fw = firmwareInfo(fwVersion ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
@@ -169,5 +207,5 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   try { await d.close(); } catch { /* re-enumerating */ }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
-  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId };
+  return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, deviceId, cmdId };
 }

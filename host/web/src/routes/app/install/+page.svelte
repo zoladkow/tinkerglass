@@ -4,6 +4,7 @@
   import { app } from "#web/app.svelte.ts";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
+  import DeviceDialog from "#web/components/DeviceDialog.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
 
@@ -34,7 +35,7 @@
   {/if}
 </section>
 
-{#if app.fwQuestion}<FirmwareDialog />{/if}
+{#if app.deviceQuestion}<DeviceDialog />{:else if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }

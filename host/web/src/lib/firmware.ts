@@ -11,6 +11,11 @@ export interface FirmwareWarning {
 export function firmwareWarning(fw: FirmwareInfo | null, connected: boolean, enforcing: string | null = null): FirmwareWarning | null {
   if (connected && enforcing) return { title: "SELinux stays enforcing", body: `${enforcing}.` };
   if (!connected || !fw || fw.status === "supported") return null;
+  if (fw.otherPlatform) return {
+    title: `Untested device (${fw.otherPlatform})`,
+    body: `tinkerglass is not tested on platform "${fw.otherPlatform}", whatever its firmware version. Parts may not work, ` +
+      "and mods may crash the goggles' menu.",
+  };
   return {
     title: fw.version ? `Untested firmware ${fw.version}` : "Unknown firmware",
     body: `tinkerglass is tested on firmware ${fw.latest} only. Mods may crash the goggles' menu (it comes back by itself) ` +

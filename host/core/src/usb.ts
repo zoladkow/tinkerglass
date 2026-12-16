@@ -13,8 +13,9 @@ export interface EnableResult {
   deviceName?: string | null;
   /** the `id=` the handshake reported (a platform code such as zv902), when it answered */
   deviceId?: string;
-  /** The picked unit's USB serial string, to bind the step after the switch to this unit. In memory
-   * only: never log it or put it in a result that is printed (see withoutSerial). */
+  /** The picked unit's USB serial string, to look for it again after the switch (not proof of identity: it may
+   * be the same on every unit of a model).
+   * In memory only: never log it or put it in a result that is printed (see withoutSerial). */
   serial?: string;
   cmdId?: number;
 }
@@ -212,7 +213,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     }
   }
   // no real version string is this long: an overlong one is no version, not a clipped one
-  const fw = firmwareInfo(fwVersion && fwVersion.length <= SHOWN_MAX ? fwVersion : null);
+  const fw = firmwareInfo(fwVersion && fwVersion.length <= SHOWN_MAX ? fwVersion : null, deviceId);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {
     try { await d.close(); } catch { /* ignore */ }

@@ -85,6 +85,17 @@ function stock() {
   return new FakeGoggles(root);
 }
 
+test("connecting reads the platform, so a supported version on another one stays untested", async () => {
+  for (const [product, status] of [["e3t_zv902", "supported"], ["e3t_zv000", "untested"]]) {
+    const dev = stock();
+    dev.product = product;
+    await connected(dev);
+    assert.equal(dev.firmware?.status, status);
+    assert.equal(dev.firmware?.bootStart, status === "supported");
+    assert.equal(dev.permissive, true);
+  }
+});
+
 /** Connected as tg and the app connect (permissive from then on). */
 async function goggles() {
   const dev = stock();

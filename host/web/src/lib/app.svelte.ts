@@ -10,7 +10,7 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { adoptedFirmware, device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
@@ -457,6 +457,14 @@ class App {
     this.fwQuestion?.answer(ok);
   }
 
+  /** A yes given for one firmware or platform does not carry over to another. */
+  private adoptFirmware(adb: FirmwareInfo, picked: boolean) {
+    const before = this.fw;
+    const fw = adoptedFirmware(before, adb, picked);
+    if (before && (before.version !== fw.version || before.otherPlatform !== fw.otherPlatform)) this.fwAccepted = false;
+    this.setFw(fw);
+  }
+
   private async afterConnect() {
     const dev = this.dev!;
     this.g = new AdbGoggles(dev);
@@ -466,7 +474,7 @@ class App {
     this.noteSelinux(dev);
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version) this.setFw(dev.firmware ?? null);
+    if (dev.firmware) this.adoptFirmware(dev.firmware, !!this.expectedUnit && sameUsbDevice(dev.usb, this.expectedUnit));
     this.status = await this.g.status();
     // independent reads, at once (one ADB connection carries several shells)
     const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);

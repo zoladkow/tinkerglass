@@ -37,7 +37,10 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
  *  reboot; `dev.permissive` is false when the switch did not take. Both are set only once it
  *  finished, so a transport can mark the mode unknown (`permissive` false, no `firmware`). */
 export async function connected(dev: Device): Promise<void> {
-  const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
+  const build = (await dev.sh("getprop ro.dji.build.version")).out.trim();
+  // "e3t_zv902": the part after the prefix is the handshake's `id=`
+  const product = await dev.sh("getprop ro.product.device");
+  const fw = firmwareInfo(firmwareFromBuild(build), product.code === 0 ? product.out.trim().replace(/^e3t_/, "") : undefined);
   let permissive = (await selinuxMode(dev)) === "Permissive";
   if (!permissive) {
     await dev.sh(devmemScript(fw));

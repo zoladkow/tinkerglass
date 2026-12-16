@@ -55,6 +55,8 @@ Newest first.
 - Connect: when the DUML handshake reports another platform than the contract's (`device.platform`), the
   web app asks and `tg adb` stops (`--accept-untested` goes on) before ADB is enabled; the id the goggles
   report is logged and returned as `deviceId`.
+- The firmware table applies to the contract's platform only: on another one (handshake `id=` or
+  `ro.product.device`) every firmware is untested and has no boot start.
 
 ## 0.4.0 - 2026-12-14
 

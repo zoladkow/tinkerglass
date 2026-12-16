@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { readBundle, sha256Hex, type Bundle } from "../../core/src/bundle.ts";
-import { device, devPath, firmware, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
+import { device, devPath, firmware, INTERACTIVE_SHELL, type FirmwareInfo, firmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
@@ -392,7 +392,8 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const dev = await connectDevice(serial(a));
   const bundle = await loadBundle(a, out, hasLocalMods, localNames.length > 0);
   const fw = deviceFirmware(dev);
-  if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
+  if (fw.otherPlatform) out(`warning: this device reports platform "${fw.otherPlatform}"; tinkerglass is not tested on it`);
+  else if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
   const installedSnapshot = await readInstalledMods(dev);
   if (target === "vendor" && installedSnapshot?.ram)
     throw new Error("end the temporary install before installing persistently; the underlying install must be previewed");
@@ -765,7 +766,7 @@ register("doctor", {
       : (add("goggles", false, "no ADB device (./tg adb)"), null);
     if (dev) {
       const fw = deviceFirmware(dev);
-      add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
+      add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})${fw.otherPlatform ? `; platform "${fw.otherPlatform}" is not tested` : ""}`);
       add("selinux", dev.permissive, dev.permissive ? "permissive" : stayedEnforcing(fw));
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
@@ -902,7 +903,8 @@ register("adb", {
         return accept;
       },
       confirmFirmware: async (fw) => {
-        if (fw.status === "supported") return true;
+        // another platform was already answered by --accept-untested; --yes is about the version
+        if (firmwareInfo(fw.version).status === "supported") return true;
         out(`firmware ${fw.version ?? "unknown"} is not supported (latest supported: ${fw.latest})`);
         return a.flags.has("yes");
       },

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enablePlan, frame } from "../src/duml.ts";
-import { device as contract, firmware } from "../src/contract.ts";
+import { adoptedFirmware, device as contract, firmware, firmwareInfo } from "../src/contract.ts";
 import { checkIdentity, DeviceMismatchError, enableAdb, resolvePipes, withoutSerial } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
@@ -187,4 +187,32 @@ test("a device that leaves while the question is open is not sent the enable pac
   );
   assert.equal(r.enableSent(), false);
   assert.equal(r.closed(), true);
+});
+
+test("the firmware table says nothing about another platform", async () => {
+  assert.equal(firmwareInfo("01.00.1600", contract.platform).status, "supported");
+  assert.equal(firmwareInfo("01.00.1600").status, "supported");   // a platform nobody reported
+  const other = firmwareInfo("01.00.1600", "zv000");
+  assert.deepEqual([other.status, other.bootStart, other.otherPlatform], ["untested", false, "zv000"]);
+  // the enable path asks about it as untested, although the version string is the supported one
+  for (const [id, status] of [["zv000", "untested"], [contract.platform, "supported"]]) {
+    const r = enableRig(xmlWith(id));
+    let seen: string | undefined;
+    await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async (fw) => { seen = fw.status; return true; } });
+    assert.equal(seen, status);
+  }
+});
+
+test("the unit ADB reached decides the firmware; the handshake only fills in what ADB cannot name", () => {
+  const none = firmwareInfo(null);
+  const supported = firmwareInfo("01.00.1600");
+  const older = firmwareInfo("01.00.1500");   // no `build` in the table: ADB cannot name it
+  assert.equal(adoptedFirmware(older, none, true).version, "01.00.1500");
+  assert.equal(adoptedFirmware(older, none, false).version, null);
+  assert.equal(adoptedFirmware(older, supported, true).version, "01.00.1600");
+  // ADB would have named a listed build, so a handshake that claimed it was another unit's
+  assert.equal(adoptedFirmware(supported, none, true).status, "unknown");
+  assert.equal(adoptedFirmware(supported, firmwareInfo("01.00.1600", "zv000"), true).status, "untested");
+  assert.equal(adoptedFirmware(firmwareInfo("01.00.1500", "zv000"), none, true).otherPlatform, "zv000");
+  assert.equal(adoptedFirmware(firmwareInfo("01.00.1500", "zv000"), none, false).otherPlatform, undefined);
 });

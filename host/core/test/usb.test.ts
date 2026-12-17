@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enablePlan, frame } from "../src/duml.ts";
 import { adoptedFirmware, device as contract, firmware, firmwareInfo } from "../src/contract.ts";
-import { checkIdentity, DeviceMismatchError, enableAdb, resolvePipes, withoutSerial } from "../src/usb.ts";
+import { checkIdentity, DeviceMismatchError, enableAdb, NoKnownActivationError, resolvePipes, withoutSerial } from "../src/usb.ts";
 
 type If = { n: number; cls: [number, number, number]; eps: [number, "in" | "out"][] };
 function fakeDevice(ifs: If[]): USBDevice {
@@ -74,10 +74,16 @@ test("identity: only an id that is present and different counts", () => {
 test("an overlong id and an overlong firmware string are neither a match nor a real version", async () => {
   const r = enableRig(`<dji><device id="${contract.platform}${" ".repeat(100)}x" formal="01.00.1600${" ".repeat(100)}x"/></dji>`);
   let asked: string | undefined;
-  const res = await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async (id) => { asked = id.reported; return true; },
-    confirmFirmware: async (fw) => { assert.equal(fw.version, null); assert.equal(fw.status, "unknown"); return true; } });
+  let fwSeen: ReturnType<typeof firmwareInfo> | undefined;
+  // the overlong id is no real id: it is "other" (not the exact expected platform), and not one
+  // we hold a contract for, so nothing is known to send it either
+  await assert.rejects(
+    enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async (id) => { asked = id.reported; return true; },
+      confirmFirmware: async (fw) => { fwSeen = fw; assert.equal(fw.version, null); assert.equal(fw.status, "unknown"); return true; } }),
+    NoKnownActivationError,
+  );
   assert.ok(asked !== undefined && asked.length <= 64);
-  assert.ok((res.deviceId ?? "").length <= 64);
+  assert.ok((fwSeen?.otherPlatform ?? "").length <= 64);
 });
 
 /** A device that answers the handshake with `xml` on interface 4 and records what is written. */
@@ -138,15 +144,16 @@ test("without a confirmDevice hook a mismatch is refused", async () => {
   assert.equal(r.enableSent(), false);
 });
 
-test("an accepted mismatch goes on and reports the id", async () => {
+test("an accepted mismatch reads the firmware but sends nothing: no command is known for an unrecognized platform", async () => {
   const r = enableRig(xmlWith("zv000"));
-  const res = await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async () => true });
-  assert.equal(r.enableSent(), true);
-  assert.equal(res.deviceId, "zv000");
-  // the picked unit's serial is returned for binding the next step, and left out of what is printed
-  assert.equal(res.serial, "unit-1");
-  assert.equal("serial" in withoutSerial(res), false);
-  assert.doesNotMatch(JSON.stringify(withoutSerial(res)), /unit-1/);
+  let fwSeen: string | undefined;
+  await assert.rejects(
+    enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async (fw) => { fwSeen = fw.status; return true; } }),
+    NoKnownActivationError,
+  );
+  assert.equal(fwSeen, "untested");
+  assert.equal(r.enableSent(), false);
+  assert.equal(r.closed(), true);
 });
 
 test("the expected platform and a missing id are not asked about", async () => {
@@ -162,6 +169,10 @@ test("the expected platform and a missing id are not asked about", async () => {
     assert.equal(res.deviceId, id ?? undefined);
     // a missing id is said, not skipped
     assert.ok(lines.some((l) => l === (id ? `device reports id "${id}"` : "device did not report an id")), lines.join("|"));
+    // the picked unit's serial is returned for binding the next step, and left out of what is printed
+    assert.equal(res.serial, "unit-1");
+    assert.equal("serial" in withoutSerial(res), false);
+    assert.doesNotMatch(JSON.stringify(withoutSerial(res)), /unit-1/);
   }
 });
 
@@ -170,9 +181,11 @@ test("the id counts only from the accepted reply, not from an earlier partial on
   // a partial answer claiming the expected platform must not hide the accepted answer's mismatch
   const a = enableRig(xmlWith("zv000"), partial(contract.platform));
   let asked: string | undefined;
-  const res = await enableAdb(a.usb, { log: () => {}, pick: async () => a.dev, confirmDevice: async (id) => { asked = id.reported; return true; }, confirmFirmware: async () => true });
+  await assert.rejects(
+    enableAdb(a.usb, { log: () => {}, pick: async () => a.dev, confirmDevice: async (id) => { asked = id.reported; return true; }, confirmFirmware: async () => true }),
+    NoKnownActivationError,   // "zv000" is not the expected platform: nothing is known to send it
+  );
   assert.equal(asked, "zv000");
-  assert.equal(res.deviceId, "zv000");
   // and a partial mismatch must not ask when the accepted answer matches
   const b = enableRig(xmlWith(contract.platform), partial("zv000"));
   await enableAdb(b.usb, { log: () => {}, pick: async () => b.dev, confirmDevice: async () => { assert.fail("must not ask"); }, confirmFirmware: async () => true });
@@ -194,12 +207,24 @@ test("the firmware table says nothing about another platform", async () => {
   assert.equal(firmwareInfo("01.00.1600").status, "supported");   // a platform nobody reported
   const other = firmwareInfo("01.00.1600", "zv000");
   assert.deepEqual([other.status, other.bootStart, other.otherPlatform], ["untested", false, "zv000"]);
-  // the enable path asks about it as untested, although the version string is the supported one
-  for (const [id, status] of [["zv000", "untested"], [contract.platform, "supported"]]) {
-    const r = enableRig(xmlWith(id));
+  // the enable path asks about it as untested, although the version string is the supported one;
+  // asking is one thing, sending is another: an unrecognized platform is never sent this build's
+  // own command just because the question was answered yes
+  {
+    const r = enableRig(xmlWith("zv000"));
+    let seen: string | undefined;
+    await assert.rejects(
+      enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async (fw) => { seen = fw.status; return true; } }),
+      NoKnownActivationError,
+    );
+    assert.equal(seen, "untested");
+    assert.equal(r.enableSent(), false);
+  }
+  {
+    const r = enableRig(xmlWith(contract.platform));
     let seen: string | undefined;
     await enableAdb(r.usb, { log: () => {}, pick: async () => r.dev, confirmDevice: async () => true, confirmFirmware: async (fw) => { seen = fw.status; return true; } });
-    assert.equal(seen, status);
+    assert.equal(seen, "supported");
   }
 });
 

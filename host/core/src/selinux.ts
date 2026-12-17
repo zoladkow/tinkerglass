@@ -1,7 +1,7 @@
 // SELinux for host connections: goggles that booted stock are made permissive once, when the ADB
 // connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
 // writes the enforce byte of the kernel's selinux_state through busybox devmem.
-import { firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
+import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
 export type SelinuxMode = "Enforcing" | "Permissive" | "unknown";
@@ -21,10 +21,14 @@ export async function selinuxMode(dev: Device): Promise<SelinuxMode> {
   return denied ? "Enforcing" : "unknown";
 }
 
+/** Every value here is the *connected* device's own platform (contract.ts `firmwareInfo`'s
+ *  `other` branch): on a platform we hold no verified address for, `fw.selinuxState` is empty
+ *  and the loop below iterates zero times — never another platform's addresses against this
+ *  kernel's memory. */
 export function devmemScript(fw: FirmwareInfo): string {
   const addrs = fw.selinuxState.join(" ");
   return `for A in ${addrs}; do V=$(busybox devmem $A 32 2>/dev/null) || continue; ` +
-    `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
+    `case "$V" in ${fw.selinuxSignature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
 }
 
 /** The one sentence for goggles that stayed enforcing: the warning when they connect and the

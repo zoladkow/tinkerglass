@@ -132,6 +132,7 @@
 #define TG_INIT_AGING_MODES { "aging_test", "aging_test_local", "aging_test_full_cam", "link" }
 #define TG_INIT_BUILD_PROPERTIES_COUNT 2
 #define TG_INIT_BUILD_PROPERTIES { "ro.dji.build.version", "ro.build.display.id" }
+#define TG_INIT_MODEL_PROPERTY "ro.product.device"
 
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512

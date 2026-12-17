@@ -1,5 +1,5 @@
 // The device contract of this build's platform (contract/<platform>/*.json, see contract/platforms.ts), typed for TypeScript.
-import { device, firmware } from "../../../contract/platforms.ts";
+import { device, firmware, platforms } from "../../../contract/platforms.ts";
 
 export { device, firmware };
 
@@ -9,9 +9,12 @@ export interface FirmwareInfo {
   version: string | null;        // formal version from the DUML handshake, e.g. "01.00.1600"
   status: FirmwareStatus;
   latest: string;
-  adbCmdId: number;
+  /** null: no DUML command to enable ADB is verified for this platform; never send one to find out */
+  adbCmdId: number | null;
+  scanCmdIds: number[];
   selinuxState: string[];
   selinuxEnforceOffset: number;
+  selinuxSignature: string[];
   /** whether init on this firmware reads our .rc (boot start possible) */
   bootStart: boolean;
   bootStartNote?: string;
@@ -19,19 +22,48 @@ export interface FirmwareInfo {
   otherPlatform?: string;
 }
 
-/** The table is one platform's (`device.platform`): the same version on another one is untested, without
- *  boot start. `platform` is what the device reports; absent or empty says nothing. */
+interface FwTable {
+  latest: string;
+  selinux_state: string[];
+  selinux_enforce_offset: number;
+  selinux_signature: string[];
+  adb_cmd_id: number | null;
+  scan_cmd_ids: number[];
+  firmware: Record<string, { status: string; build?: string; boot_start?: boolean; boot_start_note?: string }>;
+}
+
+/** No address, no command, no scan: a platform we hold no contract for gets nothing assumed, same
+ *  as `tableFor` returning nothing for one we do hold but that has never been filled in. */
+const UNKNOWN_FW: FwTable = { latest: "unknown", selinux_state: [], selinux_enforce_offset: 0, selinux_signature: [], adb_cmd_id: null, scan_cmd_ids: [], firmware: {} };
+
+const tableFor = (id: string): FwTable | undefined => (platforms as Record<string, { firmware: FwTable } | undefined>)[id]?.firmware;
+
+/** `status`/`bootStartNote` describe the *version string*: whether it is one this build's own
+ *  target table has an entry for, regardless of platform (so "01.00.1600" from an unrelated
+ *  device still reads as a recognized-but-untested version, not an unrecognized one; only a
+ *  string nothing has an entry for anywhere reads as "unknown"). `otherPlatform` is set whenever
+ *  the reported platform differs from this build's target (`device.platform`), whether or not we
+ *  hold a contract for it: it means "warn and ask", unconditionally.
+ *
+ *  Everything that could act on a different board (`selinuxState`, `selinuxEnforceOffset`,
+ *  `selinuxSignature`, `adbCmdId`, `scanCmdIds`) comes only from the *reported* platform's own
+ *  contract: this build's target's values never answer for a different board. A platform we hold
+ *  no contract for, or hold one for but with nothing verified, gets none of these (`UNKNOWN_FW`):
+ *  neither a kernel write nor a DUML send is ever built from a value that belongs to some other
+ *  platform than the one actually connected. */
 export function firmwareInfo(version: string | null, platform?: string): FirmwareInfo {
-  const fw = firmware.firmware as Record<string, { status: string; boot_start?: boolean; boot_start_note?: string }>;
-  const e = version ? fw[version] : undefined;
+  const fwTarget = firmware as unknown as FwTable;
+  const e = version ? fwTarget.firmware[version] : undefined;
   const id = platform?.trim();
   const other = id && id !== device.platform ? id.replace(/[^\x20-\x7e]/g, "?").slice(0, 64) : undefined;
-  // the kernel and DUML values are one set for every firmware
+  const known = other && id ? tableFor(id) : undefined;
+  const own = other ? (known ?? UNKNOWN_FW) : fwTarget;
   return {
-    version, status: e ? (e.status === "supported" && !other ? "supported" : "untested") : "unknown", latest: firmware.latest,
-    adbCmdId: firmware.adb_cmd_id, selinuxState: firmware.selinux_state, selinuxEnforceOffset: firmware.selinux_enforce_offset,
+    version, status: e ? (e.status === "supported" && !other ? "supported" : "untested") : "unknown", latest: fwTarget.latest,
+    adbCmdId: own.adb_cmd_id, scanCmdIds: own.scan_cmd_ids,
+    selinuxState: own.selinux_state, selinuxEnforceOffset: own.selinux_enforce_offset, selinuxSignature: own.selinux_signature,
     bootStart: e?.boot_start === true && !other,
-    bootStartNote: other ? `not tested on platform "${other}"` : e ? e.boot_start_note : "untested firmware",
+    bootStartNote: other ? (known ? `not tested on platform "${other}"` : `platform "${other}" is not known`) : e ? e.boot_start_note : "untested firmware",
     ...(other && { otherPlatform: other }),
   };
 }

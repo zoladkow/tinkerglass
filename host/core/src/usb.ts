@@ -75,6 +75,18 @@ export class DeviceMismatchError extends Error {
   }
 }
 
+/** Continuing past a device mismatch (`confirmDevice`) only means the handshake is read; it is
+ * never read as "send this build's own command to whatever answered". Nothing is sent here: not
+ * even the mismatched platform's own command, because none is known to be safe to send to it. */
+export class NoKnownActivationError extends Error {
+  constructor(platform: string | undefined) {
+    super(platform
+      ? `no DUML command to enable ADB is verified for platform "${platform}": nothing was sent`
+      : "no DUML command to enable ADB is verified: nothing was sent");
+    this.name = "NoKnownActivationError";
+  }
+}
+
 type Pipe = { iface: number; epOut: number; epIn: number };
 
 export function adbInterfacePresent(d: USBDevice): boolean {
@@ -220,7 +232,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     throw new Error("stopped before enabling ADB");
   }
 
-  const plan = enablePlan(fw.adbCmdId, opts.allowScan ? firmware.scan_cmd_ids : []);
+  if (fw.adbCmdId === null) {
+    try { await d.close(); } catch { /* ignore */ }
+    throw new NoKnownActivationError(fw.otherPlatform);
+  }
+  const plan = enablePlan(fw.adbCmdId, opts.allowScan ? fw.scanCmdIds : []);
   log(`enabling ADB (cmd_id 0x${fw.adbCmdId.toString(16)})…`);
   let cmdId = await sendUntilGone(usb, d, live, [plan.enable], 5000);
   if (cmdId === null && opts.allowScan && plan.candidates.length) {

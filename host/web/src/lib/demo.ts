@@ -1,5 +1,6 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
+import { formatWall, hostWall } from "#core/clock.ts";
 import { firmwareInfo } from "#core/contract.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
@@ -20,9 +21,15 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 /dev/block/vold/sdcard0  15564032 4121600  11442432  27% /mnt/media_rw/sdcard0
 `;
 
+// a clock 33 days behind, in another time zone than most
+const clockLine = () => {
+  const wall = hostWall() - 33 * 86_400_000;
+  return `${Math.floor(wall / 1000) - 7200} ${formatWall(wall)}\n`;
+};
+
 const fakeDev = {
   label: "USB demo",
-  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
+  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : cmd.startsWith("date ") ? clockLine() : "", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},

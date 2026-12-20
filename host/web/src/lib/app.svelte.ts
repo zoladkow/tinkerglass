@@ -29,6 +29,7 @@ import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { installsEnforcing, stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
+import { setClock, type ClockReading } from "#core/clock.ts";
 import { blackboxLinkOn, enableAdb, UsbClaimError } from "#core/usb.ts";
 import { makeBlackboxServiceRunner } from "#core/blackbox.ts";
 import { connection } from "./connection.svelte.ts";
@@ -973,6 +974,7 @@ class App {
     this.dev = d;
     this.usb = d.usb;
     this.g = new AdbGoggles(d);
+    this.clock = null;
     this.noteSelinux(d);
   }
 
@@ -991,6 +993,16 @@ class App {
     const h = await blackboxLinkOn(usb, this.log);
     return { run: makeBlackboxServiceRunner(this.fw.blackbox, h.link), close: h.close };
   };
+
+  /** the goggles' clock when it was last read or set; null: not known */
+  clock = $state<ClockReading | null>(null);
+
+  /** Set the goggles' clock to this device's time and time zone. */
+  syncClock = () => this.guard("Setting the clock", () => this.withAdb(async (dev) => {
+    this.clock = null;
+    const h = await blackboxLinkOn(dev.usb, this.log);
+    try { this.clock = await setClock(dev, h.link, { log: this.log }); } finally { await h.close(); }
+  }));
 
   switchUsb = () => this.guard("Switching USB", async () => {
     await this.withAdb(async (dev) => {
@@ -1099,6 +1111,7 @@ class App {
     this.disconnected = true;
     this.error = null;
     this.status = null;
+    this.clock = null;
     this.fwAccepted = false;
     connection.connected = false;
     connection.enforcing = null;

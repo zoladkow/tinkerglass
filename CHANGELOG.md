@@ -66,6 +66,9 @@ Newest first.
 ### Added
 
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+- The goggles' clock can be set: "Sync clock" in the app (More) and `tg clock sync` set it to the time and
+  time zone of the computer or phone, `tg clock set` to any other, and `tg clock` shows how far off it is. The time is kept
+  while the goggles are off. Tested on the Goggles N3 only.
 
 ### Changed
 

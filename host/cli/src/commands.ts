@@ -39,6 +39,7 @@ import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
 import { pickGoggles } from "./usbpick.ts";
 import { DUML_PORTS } from "../../core/src/duml.ts";
+import { clockOffset, describeOffset, formatWall, formatZone, hostZoneMin, parseWall, readClock, setClock, wholeHours, zoneAtWall, type ClockReading } from "../../core/src/clock.ts";
 
 /** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
  *  whichever goggles are connected */
@@ -386,18 +387,23 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
   return usbMode ? usbMode.enterIfWanted(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) }) : dev;
 }
 
-/** Opens the goggles' dji_services channel over USB, for the backends that write through it. */
-const serviceChannel = (a: Args, out: Out, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
-  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+/** Opens the goggles' DUML interface over USB, next to ADB. */
+async function dumlLink(a: Args, out: Out) {
   let usbMod: UsbModule;
   try { usbMod = (await import("usb")) as unknown as UsbModule; }
   catch { throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)"); }
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
-  const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
   const usb = new usbMod.WebUSB({ allowAllDevices: true });
   const d = pickGoggles(await usb.getDevices(), serial(a) ?? process.env.ANDROID_SERIAL);
-  if (!d) throw new Error("the dji_services channel needs the goggles on USB");
-  const h = await openBlackboxLink(usb, { pick: async () => d, log: progress(a, out) });
+  if (!d) throw new Error("this needs the goggles on USB");
+  return openBlackboxLink(usb, { pick: async () => d, log: progress(a, out) });
+}
+
+/** Opens the goggles' dji_services channel over USB, for the backends that write through it. */
+const serviceChannel = (a: Args, out: Out, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+  if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
+  const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
+  const h = await dumlLink(a, out);
   return { run: makeBlackboxServiceRunner(fw.blackbox, h.link), close: h.close };
 };
 
@@ -641,6 +647,41 @@ register("start", {
     { ok: r.ok, status: r.status });
     if (r.ok && !a.json) await framesNote(dev, out);
     return r.ok ? 0 : 1;
+  },
+});
+
+const clockText = (r: ClockReading) => {
+  const zone = hostZoneMin();
+  return `goggles   ${formatWall(r.wall)} (${formatZone(r.zoneMin)})\ncomputer  ${formatWall(r.hostWall)} (${formatZone(zone)})\n${describeOffset(clockOffset(r))}` +
+    (r.zoneMin === zone ? "" : `\nthe time zones differ: dates the goggles store in UTC, such as a recording's, are off by the difference (${
+      r.zoneMin === wholeHours(zone) ? "the goggles keep whole hours only" : "tg clock sync sets the zone too"})`);
+};
+const clockJson = (r: ClockReading) => ({
+  ok: true, goggles: formatWall(r.wall), goggles_zone_min: r.zoneMin, computer: formatWall(r.hostWall), computer_zone_min: hostZoneMin(), offset_s: clockOffset(r),
+});
+
+const CLOCK_USAGE = 'tg clock [sync | set "YYYY-MM-DD HH:MM[:SS]"]';
+register("clock", {
+  summary: "the goggles' clock next to this computer's; sync: set it to this computer's time and time zone; set: to a given local time. Not while recording or flying",
+  usage: `${CLOCK_USAGE} [--serial=S]`,
+  run: async (a, out) => {
+    const [what, ...rest] = a.pos;
+    if (what !== undefined && !(what === "sync" && !rest.length) && !(what === "set" && rest.length)) throw new Error(`usage: ${CLOCK_USAGE}`);
+    const wanted = what === "set" ? parseWall(rest.join(" ")) : null;
+    if (what === "set" && wanted === null) throw new Error(`not a date and time: ${rest.join(" ")} (usage: ${CLOCK_USAGE})`);
+    const dev = await connectDevice(serial(a));
+    if (!what) {
+      const r = await readClock(dev);
+      out(clockText(r), clockJson(r));
+      return 0;
+    }
+    const h = await dumlLink(a, out);
+    try {
+      const start = Date.now();
+      const r = await setClock(dev, h.link, { log: progress(a, out), ...(wanted === null ? {} : { time: () => wanted + Date.now() - start, zoneMin: zoneAtWall(wanted) }) });
+      out(clockText(r), clockJson(r));
+    } finally { await h.close(); }
+    return 0;
   },
 });
 

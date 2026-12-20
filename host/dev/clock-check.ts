@@ -110,7 +110,8 @@ export async function check(dev: Device, o: Opts): Promise<Result[]> {
     catch (e) { why = message(e); }
     return `${await byTool(dev, "", zone, ahead)}; by DJI's tool, as: ${why}`;
   };
-  const rightTime = () => step("the right time again", () => set(0, home));
+  // in a half-hour zone the local time is the right one, as after `tg clock sync`
+  const rightTime = () => step("the right time again", () => set((hostZoneMin() - home) * 60_000, home));
 
   if (o.mode === "before-off") {
     await step("a wrong time and zone, left on purpose", async () => {

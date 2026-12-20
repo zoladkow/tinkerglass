@@ -1000,8 +1000,7 @@ class App {
   /** Set the goggles' clock to this device's time and time zone. */
   syncClock = () => this.guard("Setting the clock", () => this.withAdb(async (dev) => {
     this.clock = null;
-    const h = await blackboxLinkOn(dev.usb, this.log);
-    try { this.clock = await setClock(dev, h.link, { log: this.log }); } finally { await h.close(); }
+    this.clock = await setClock(dev, () => blackboxLinkOn(dev.usb, this.log), { log: this.log });
   }));
 
   switchUsb = () => this.guard("Switching USB", async () => {

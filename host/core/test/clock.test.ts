@@ -12,15 +12,20 @@ const hex = (b: ArrayLike<number>) => Buffer.from(Array.from(b)).toString("hex")
 
 /** Goggles `behind` ms behind the host, at GMT+2; sleeping moves the time. `short`: a firmware that
  *  knows the message without the zone only. */
-function goggles(o: { behind?: number; status?: number; deaf?: number; stuck?: boolean; short?: boolean; zone?: number; fw?: ReturnType<typeof firmwareInfo> } = {}) {
+function goggles(o: { behind?: number; status?: number; deaf?: number; stuck?: boolean; short?: boolean; zone?: number; hub?: string; fw?: ReturnType<typeof firmwareInfo> } = {}) {
   let t = Date.UTC(2026, 11, 19, 13, 52, 48, 400), deaf = o.deaf ?? 0;
   const now = () => t;
   let ahead = -(o.behind ?? 0), zone = o.zone ?? 120;
-  const frames: Uint8Array[] = [], commands: string[] = [];
+  const frames: Uint8Array[] = [], commands: string[] = [], opened: string[] = [];
   const dev: Device = {
     label: "fake", firmware: o.fw,
     sh: async (cmd) => {
       commands.push(cmd);
+      const set = /--set-clock (-?\d+) (-?\d+)/.exec(cmd);
+      if (set) {
+        if (o.hub === "clock: set") { zone = Number(set[2]); ahead = Number(set[1]) + zone * 60_000 - hostWall(t); }
+        return { out: o.hub === undefined ? "TG_NO_HUB\n" : `${o.hub}\n`, code: 0 };
+      }
       const wall = hostWall(t) + ahead;
       return { out: `${Math.floor(wall / 1000) - zone * 60} ${formatWall(wall)}\n`, code: 0 };
     },
@@ -42,7 +47,7 @@ function goggles(o: { behind?: number; status?: number; deaf?: number; stuck?: b
       return Uint8Array.from([...frame([...head, 0x80, f[9], f[10]]), ...frame([...head, 0xc0, f[9], f[10], status])]);
     },
   };
-  return { dev, link, frames, commands, opts: { now, sleep: async (ms: number) => { t += ms; } } };
+  return { dev, open: async () => { opened.push("open"); return { link, close: async () => { opened.push("close"); } }; }, opened, frames, commands, opts: { now, sleep: async (ms: number) => { t += ms; } } };
 }
 
 test("the payload is the one the goggles took", () => {
@@ -79,7 +84,7 @@ for (const fw of [firmwareInfo("01.00.1600", "zv902"), firmwareInfo("01.00.0900"
   test(`sync on ${fw.platform}: DJI's message as a second begins, then the clock read back`, async () => {
     const g = goggles({ behind: 33 * DAY, fw });
     assert.equal(describeOffset(clockOffset(await readClock(g.dev, g.opts.now))), "33 days behind");
-    const r = await setClock(g.dev, g.link, { ...g.opts, zoneMin: 60 });
+    const r = await setClock(g.dev, g.open, { ...g.opts, zoneMin: 60 });
     assert.ok(Math.abs(clockOffset(r)) <= 1);
     assert.equal(r.zoneMin, 60);
     assert.equal(g.frames.length, 1);
@@ -88,38 +93,62 @@ for (const fw of [firmwareInfo("01.00.1600", "zv902"), firmwareInfo("01.00.0900"
     assert.equal(hex(f.subarray(11, f.length - 2)), hex(clockPayload(hostWall(Date.UTC(2026, 11, 19, 13, 52, 49)), 60)));
     assert.equal(f[3], crc8(f.subarray(0, 3)));
     assert.equal(f[f.length - 2] | (f[f.length - 1] << 8), crc16(f.subarray(0, f.length - 2)));
-    assert.ok(g.commands.every((c) => /^date "\+/.test(c)), "the shell only reads");
+    assert.ok(g.commands.every((c) => /^date "\+/.test(c) || c.includes("--set-clock")));
+    assert.deepEqual(g.opened, ["open", "close"]);
   });
+
+test("with tinkerglass on the Goggles 3: its program sets the clock, USB stays closed", async () => {
+  const g = goggles({ behind: 33 * DAY, fw: firmwareInfo("01.00.1600", "zv902"), hub: "clock: set" });
+  const r = await setClock(g.dev, g.open, { ...g.opts, zoneMin: -210 });
+  assert.ok(Math.abs(clockOffset(r)) <= 1);
+  assert.equal(r.zoneMin, -180);
+  assert.deepEqual(g.opened, []);
+});
+
+test("a program that cannot, or is not sure, leaves it to USB; the N3's shell cannot run it at all", async () => {
+  for (const [hub, platform, asked] of [["usage: tinkerglass_hub", "zv902", true], ["clock: no confirmation; the time may be set", "zv902", true], ["clock: set", "zv300", false]] as const) {
+    const g = goggles({ behind: DAY, fw: firmwareInfo(null, platform), hub });
+    assert.ok(Math.abs(clockOffset(await setClock(g.dev, g.open, g.opts))) <= 1);
+    assert.equal(g.commands.some((c) => c.includes("--set-clock")), asked);
+    assert.deepEqual(g.opened, ["open", "close"]);
+  }
+});
+
+test("a year the goggles don't take is refused before anything is sent", async () => {
+  const g = goggles({ hub: "clock: set" });
+  await assert.rejects(setClock(g.dev, g.open, { ...g.opts, time: () => parseWall("2101-01-01 00:00")! }), RangeError);
+  assert.deepEqual([g.commands, g.opened], [[], []]);
+});
 
 test("a chosen time, far from the host's", async () => {
   const g = goggles();
   const start = g.opts.now(), wanted = parseWall("2030-01-02 03:04:05")!;
-  const r = await setClock(g.dev, g.link, { ...g.opts, time: () => wanted + g.opts.now() - start });
+  const r = await setClock(g.dev, g.open, { ...g.opts, time: () => wanted + g.opts.now() - start });
   assert.ok(Math.abs(r.wall - wanted) <= 2000, formatWall(r.wall));
 });
 
 test("no answer: sent again with the time it is by then, given up after three", async () => {
   const g = goggles({ behind: DAY, deaf: 1 });
-  await setClock(g.dev, g.link, g.opts);
+  await setClock(g.dev, g.open, g.opts);
   assert.equal(g.frames.length, 2);
   assert.notEqual(hex(g.frames[0].subarray(11, 18)), hex(g.frames[1].subarray(11, 18)));
   const silent = goggles({ deaf: 9 });
-  await assert.rejects(setClock(silent.dev, silent.link, silent.opts), /did not answer/);
+  await assert.rejects(setClock(silent.dev, silent.open, silent.opts), /did not answer/);
   assert.equal(silent.frames.length, 3);
 });
 
 test("a refusal, and a clock that does not follow, are errors", async () => {
   const no = goggles({ status: 0xe0 });
-  await assert.rejects(setClock(no.dev, no.link, no.opts), /refused .*0xe0/);
+  await assert.rejects(setClock(no.dev, no.open, no.opts), /refused .*0xe0/);
   assert.equal(no.frames.length, 1);
   const stuck = goggles({ behind: DAY, stuck: true });
-  await assert.rejects(setClock(stuck.dev, stuck.link, stuck.opts), /their clock shows 2026-12-18/);
+  await assert.rejects(setClock(stuck.dev, stuck.open, stuck.opts), /their clock shows 2026-12-18/);
 });
 
 test("time zones: UTC, west, and half hours, which the goggles cut off", async () => {
   for (const [host, kept] of [[0, 0], [-300, -300], [330, 300], [-210, -180], [60, 60]]) {
     const g = goggles({ behind: DAY });
-    const r = await setClock(g.dev, g.link, { ...g.opts, zoneMin: host });
+    const r = await setClock(g.dev, g.open, { ...g.opts, zoneMin: host });
     assert.equal(r.zoneMin, kept, `host ${host}`);
     assert.equal(wholeHours(host) + 0, kept);
     assert.ok(Math.abs(clockOffset(r)) <= 1, "the local time is right all the same");
@@ -128,7 +157,7 @@ test("time zones: UTC, west, and half hours, which the goggles cut off", async (
 
 test("a firmware that takes no zone gets the time alone", async () => {
   const g = goggles({ behind: DAY, short: true });
-  const r = await setClock(g.dev, g.link, { ...g.opts, zoneMin: 60 });
+  const r = await setClock(g.dev, g.open, { ...g.opts, zoneMin: 60 });
   assert.deepEqual(g.frames.map((f) => f.length - 13), [9, 7]);
   assert.equal(r.zoneMin, 120);
   assert.ok(Math.abs(clockOffset(r)) <= 1);

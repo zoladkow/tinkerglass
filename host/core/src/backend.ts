@@ -8,14 +8,14 @@
 // (host/core/test/backend.test.ts checks that).
 import type { Bundle } from "./bundle.ts";
 import { platformName, type FirmwareInfo } from "./contract.ts";
-import type { Device } from "./device.ts";
+import type { Device, ShellResult } from "./device.ts";
 import { flatBackend } from "./flatbackend.ts";
 import { enterUsbMode, getConfig, install, maybeEnterUsbMode, reloadSession, setBootMode, setBootStart, setConfig, setSafeMode, startSession, uninstall,
   type BootMode, type ConfigResult, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
 import type { Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
-import { log, status, tgd, tgdOk, type TgdResult, type TgdStatus } from "./tgd.ts";
+import { hubProgram, log, status, tgd, tgdOk, type TgdResult, type TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
 
 /** The goggles' dji_services command channel, open for one operation. */
@@ -79,6 +79,10 @@ export interface Backend {
   rollback?(dev: Device): Promise<Record<string, unknown>>;
   /** asks the running session to reboot or switch the goggles off: init refuses that to the ADB shell */
   power?(dev: Device, action: PowerAction): Promise<TgdResult>;
+  /** runs core.hub's program with these shell-quoted arguments; null when it is not installed. Not on
+   *  the N3: the ADB shell may not execute our programs in /vendor, and from a copy DJI's tools fail
+   *  on their lock files in /tmp (measured on 01.00.0900) */
+  hubProgram?(dev: Device, args: string): Promise<ShellResult | null>;
 }
 
 const versionedBackend: Backend = {
@@ -103,6 +107,7 @@ const versionedBackend: Backend = {
   },
   killSwitch: { set: (dev, on) => setSafeMode(dev, on), setBootMode: (dev, mode) => setBootMode(dev, mode) },
   power: (dev, action) => tgd(dev, `power ${action}`),
+  hubProgram,
 };
 
 /** The backend for this firmware; the versioned one while the firmware is not known. */

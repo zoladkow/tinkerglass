@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 5
+#define TG_SDK_MINOR 6
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.5.0"
+#define TG_SDK_VERSION "1.6.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -45,6 +45,7 @@
 #define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
 #define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
 #define TG_PATH_USB_NODES "/dev/bus/usb"
+#define TG_PATH_HUB_PROGRAM "/vendor/tinkerglass/current/core/bin/tinkerglass_hub"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
@@ -101,6 +102,7 @@
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
+#define TG_FILE_HUB_CLOCK_LOCK "hub/clock.lock"
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
 #define TG_FILE_APP_READY "ready"
@@ -293,5 +295,16 @@
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
 #define TG_NETWORK_UP_MS 90000
+#define TG_CLOCK_TOOL "/system/bin/dji_mb_ctrl"
+#define TG_CLOCK_ZONE_MAX_MIN 840
+#define TG_CLOCK_TARGET 60
+#define TG_CLOCK_CMD_SET 0
+#define TG_CLOCK_CMD_ID 74
+#define TG_CLOCK_SENDER_UTC 10
+#define TG_CLOCK_STATUS_LENGTH 230
+#define TG_CLOCK_YEAR_MIN 2020
+#define TG_CLOCK_YEAR_MAX 2099
+#define TG_CLOCK_TOLERANCE_S 2
+#define TG_CLOCK_SEND_LEAD_MS 200
 
 #endif /* TG_CONTRACT_H */

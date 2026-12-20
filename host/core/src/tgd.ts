@@ -77,6 +77,13 @@ export async function status(dev: Device): Promise<TgdStatus | null> {
 }
 const NO_TGD = "TG_NO_TGD";
 
+const HUB = `${device.paths.current}/${device.files.hub}`;
+export async function hubProgram(dev: Device, args: string): Promise<ShellResult | null> {
+  const r = await dev.sh(`if [ -x ${shq(HUB)} ]; then ${HUB} ${args} 2>&1; else echo ${NO_HUB}; fi`);
+  return r.out.includes(NO_HUB) ? null : r;
+}
+const NO_HUB = "TG_NO_HUB";
+
 export const isHealthy = (s: TgdStatus | null) => !!s?.session.running && /healthy=1/.test(s.session.info ?? "");
 
 /** The module the last crash points at, from "…; suspect=<id>; …" */

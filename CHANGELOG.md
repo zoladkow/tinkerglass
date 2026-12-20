@@ -83,6 +83,12 @@ Newest first.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
+### SDK 1.6.0
+
+- `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
+  zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
+  (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
+
 ### SDK 1.5.0
 
 - `tg_sym` and `tg_sym_next` in [tg_sym.h](device/sdk/tg_sym.h): symbol lookup that also finds

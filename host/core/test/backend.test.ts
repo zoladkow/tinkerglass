@@ -53,9 +53,9 @@ test("the firmware picks the backend; unknown firmware gets the versioned one", 
 });
 
 test("the optional parts: what each layout has, and an error that names the goggles", () => {
-  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [!!b.ram, !!b.usbMode, !!b.rollback, !!b.killSwitch, !!b.power]; };
-  assert.deepEqual(parts("zv902"), [true, true, true, true, true]);
-  assert.deepEqual(parts("zv300"), [false, false, false, true, true]);
+  const parts = (platform: string) => { const b = backendOf(firmwareInfo(null, platform)); return [!!b.ram, !!b.usbMode, !!b.rollback, !!b.killSwitch, !!b.power, !!b.hubProgram]; };
+  assert.deepEqual(parts("zv902"), [true, true, true, true, true, true]);
+  assert.deepEqual(parts("zv300"), [false, false, false, true, true, false]);
   const dev = { firmware: firmwareInfo("01.00.0900", "zv300") } as Device;
   assert.throws(() => partOf(dev, "usbMode", "the tinkerglass USB mode"), /^Error: the tinkerglass USB mode is not available on the DJI Goggles N3$/);
   assert.equal(partOf(dev, "power", "a reboot"), backendOf(dev.firmware).power);

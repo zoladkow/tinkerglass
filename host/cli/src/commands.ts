@@ -675,12 +675,9 @@ register("clock", {
       out(clockText(r), clockJson(r));
       return 0;
     }
-    const h = await dumlLink(a, out);
-    try {
-      const start = Date.now();
-      const r = await setClock(dev, h.link, { log: progress(a, out), ...(wanted === null ? {} : { time: () => wanted + Date.now() - start, zoneMin: zoneAtWall(wanted) }) });
-      out(clockText(r), clockJson(r));
-    } finally { await h.close(); }
+    const start = Date.now();
+    const r = await setClock(dev, () => dumlLink(a, out), { log: progress(a, out), ...(wanted === null ? {} : { time: () => wanted + Date.now() - start, zoneMin: zoneAtWall(wanted) }) });
+    out(clockText(r), clockJson(r));
     return 0;
   },
 });

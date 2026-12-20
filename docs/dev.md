@@ -89,7 +89,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `./tg start` runs the restored version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
-| `./tg clock [sync \| set "YYYY-MM-DD HH:MM[:SS]"]` | the goggles' clock next to the computer's; `sync` sets it to the computer's local time and time zone (the goggles keep whole hours), `set` to a given local time. Both stay set while the goggles are off. Not while recording or flying: the time jumps |
+| `./tg clock [sync \| set "YYYY-MM-DD HH:MM[:SS]"]` | the goggles' clock next to the computer's; `sync` sets it to the computer's local time and time zone (the goggles keep whole hours), `set` to a given local time. Both stay set while the goggles are off. On the Goggles 3 with tinkerglass its own program sets it (`tg_clock.h`, docs/mods.md), else, or when that fails, a message over USB. Not while recording or flying: the time jumps |
 | `./tg dev snap [file.png] [--scale=2] [--ui]` / `./tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI), the display controller's planes (video, both UI layers) read from `/dev/mem` and blended on the PC from its register state (`/proc/display/regcfg`: addresses, strides, crop, alpha, colour matrix). The output names display effects the blend cannot draw (dimming, peaking, zebra, …); read-only, no session needed, at the panel's mode (1920x1080 or 1280x720); a moving video may tear. `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
 | `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
@@ -421,7 +421,7 @@ reported as skipped, with the reason, where it can't run.
   start, restart and stop;
 - `host/core/test`: DUML vectors, planner (including the TS → C index round trip), and the whole
   install flow against fake goggles.
-- `device/core/hub/test`: the hub built for the host with a fake MCU (`mcu_fake.c`: its state
+- `device/core/hub/test`: `--set-clock` against a fake of DJI's message tool, and the hub built for the host with a fake MCU (`mcu_fake.c`: its state
   is the file `$TG_ROOT/mcu`, so it outlives its process as on the goggles) and clients on the
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;

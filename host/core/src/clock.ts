@@ -1,4 +1,6 @@
-// The goggles' clock: read over ADB, set with DJI's own "set date" message over the DUML interface.
+// The goggles' clock: read over ADB, set with DJI's own "set date" message. core.hub's program sends it
+// on the goggles, as it does for mods (device/core/hub/clock.c); where the shell cannot run it (the N3),
+// tinkerglass is not installed, or that does not work, it goes over the DUML interface.
 // Only DJI's message reaches the clock that keeps the time while the goggles are off; `date` in a
 // shell changes the running clock alone, and the next power-on brings the old time back.
 //
@@ -6,6 +8,7 @@
 // with the one they have, and everything they store in UTC (a recording's date) is off by the
 // difference. Times here are wall times: what a clock on the wall shows, as milliseconds as if that
 // were UTC.
+import { backendOf } from "./backend.ts";
 import { device } from "./contract.ts";
 import { sleep as wait, type Device } from "./device.ts";
 import { frame, HOST } from "./duml.ts";
@@ -106,31 +109,20 @@ export async function readClock(dev: Device, now: () => number = Date.now): Prom
 
 let seq = Math.floor(Math.random() * 0x8000);
 
+export type OpenLink = () => Promise<{ link: BlackboxLink; close: () => Promise<void> }>;
+
 /** Set the clock and the time zone, then read them back: the acknowledgement alone does not say what
- *  time it became. A zone the goggles did not take is in the result, not an error. */
-export async function setClock(dev: Device, link: BlackboxLink, o: SetClockOpts = {}): Promise<ClockReading> {
+ *  time it became. A zone the goggles did not take is in the result, not an error. `open` is called
+ *  only when core.hub's program did not set the clock. */
+export async function setClock(dev: Device, open: OpenLink, o: SetClockOpts = {}): Promise<ClockReading> {
   const now = o.now ?? Date.now, sleep = o.sleep ?? wait;
   const time = o.time ?? (() => hostWall(now()));
-  let zone: number | null = wholeHours(o.zoneMin ?? hostZoneMin(now()));
-  const send = async (): Promise<number | null> => {
-    // the message has whole seconds: send it as one begins
-    await sleep(1000 - (((time() % 1000) + 1000) % 1000));
-    const wall = time(), sender = zone === 0 ? C.sender_utc : HOST;
-    seq = (seq + 1) & 0xffff;
-    o.log?.(`setting the goggles' clock to ${formatWall(wall)}${zone === null ? "" : ` ${formatZone(zone)}`}`);
-    const reply = await link.exchange(frame([sender, C.target, seq & 0xff, seq >> 8, 0x40, C.cmd_set, C.cmd_id, ...clockPayload(wall, zone)]), 2000);
-    return parseDumlFrames(reply ?? new Uint8Array()).find((x) => x.sender === C.target && x.receiver === sender &&
-      x.seq === seq && x.cmdSet === C.cmd_set && x.cmdId === C.cmd_id && x.cmdType === 0xc0 && x.payload.length)?.payload[0] ?? null;
-  };
-  let status: number | null = null;
-  for (let i = 0; i < 3 && status === null; i++) status = await send();
-  if (status === C.status_length) {
-    o.log?.("these goggles do not take a time zone with the time; setting the time alone");
-    zone = null;
-    status = await send();
+  const zone = wholeHours(o.zoneMin ?? hostZoneMin(now()));
+  clockPayload(time(), zone);   // a year the goggles don't take: say so before anything is sent
+  if (!await setByHub(dev, time, zone, o.log)) {
+    const h = await open();
+    try { await setByLink(h.link, time, zone, sleep, o.log); } finally { await h.close(); }
   }
-  if (status === null) throw new Error("the goggles did not answer the message that sets the clock; the clock may be unchanged");
-  if (status !== 0) throw new Error(`the goggles refused to set the clock (status 0x${status.toString(16)})`);
   for (let i = 0; ; i++) {
     const r = await readClock(dev, now);
     const off = Math.round((r.wall - r.hostWall - (time() - hostWall(now()))) / 1000);
@@ -138,4 +130,37 @@ export async function setClock(dev: Device, link: BlackboxLink, o: SetClockOpts 
     if (i === 4) throw new Error(`the goggles accepted the time, but their clock shows ${formatWall(r.wall)}`);
     await sleep(500);
   }
+}
+
+async function setByHub(dev: Device, time: () => number, zone: number, log?: (s: string) => void): Promise<boolean> {
+  const r = await backendOf(dev.firmware).hubProgram?.(dev, `--set-clock ${Math.round(time() - zone * 60_000)} ${zone}`);
+  if (!r) return false;
+  // a core.hub from before --set-clock answers with its usage
+  const said = /^clock: (.*)$/m.exec(r.out.replace(/\r/g, ""))?.[1];
+  log?.(said === "set" ? "the clock was set by tinkerglass on the goggles"
+    : `tinkerglass on the goggles did not set the clock (${said ?? "it cannot yet"}); using USB`);
+  return said === "set";
+}
+
+async function setByLink(link: BlackboxLink, time: () => number, hours: number, sleep: (ms: number) => Promise<unknown>, log?: (s: string) => void): Promise<void> {
+  let zone: number | null = hours;
+  const send = async (): Promise<number | null> => {
+    // the message has whole seconds: send it as one begins
+    await sleep(1000 - (((time() % 1000) + 1000) % 1000));
+    const wall = time(), sender = zone === 0 ? C.sender_utc : HOST;
+    seq = (seq + 1) & 0xffff;
+    log?.(`setting the goggles' clock to ${formatWall(wall)}${zone === null ? "" : ` ${formatZone(zone)}`}`);
+    const reply = await link.exchange(frame([sender, C.target, seq & 0xff, seq >> 8, 0x40, C.cmd_set, C.cmd_id, ...clockPayload(wall, zone)]), 2000);
+    return parseDumlFrames(reply ?? new Uint8Array()).find((x) => x.sender === C.target && x.receiver === sender &&
+      x.seq === seq && x.cmdSet === C.cmd_set && x.cmdId === C.cmd_id && x.cmdType === 0xc0 && x.payload.length)?.payload[0] ?? null;
+  };
+  let status: number | null = null;
+  for (let i = 0; i < 3 && status === null; i++) status = await send();
+  if (status === C.status_length) {
+    log?.("these goggles do not take a time zone with the time; setting the time alone");
+    zone = null;
+    status = await send();
+  }
+  if (status === null) throw new Error("the goggles did not answer the message that sets the clock; the clock may be unchanged");
+  if (status !== 0) throw new Error(`the goggles refused to set the clock (status 0x${status.toString(16)})`);
 }

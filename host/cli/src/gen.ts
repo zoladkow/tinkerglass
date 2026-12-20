@@ -45,6 +45,8 @@ export function genHeader(platform: string = targetPlatform()): string {
     "",
   ];
   for (const [k, v] of Object.entries(devicePaths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
+  // where a program of ours can be run from differs between the layouts
+  L.push(`#define TG_PATH_HUB_PROGRAM ${str((flat && flatBinName(device.files.hub, flat)) ?? `${device.paths.current}/${device.files.hub}`)}`);
   L.push("");
   for (const [k, v] of Object.entries(files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
   L.push("");
@@ -124,7 +126,7 @@ export function genHeader(platform: string = targetPlatform()): string {
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network]] as const) {
+  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network], ["TG_CLOCK", device.clock]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (!k.startsWith("$")) L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }

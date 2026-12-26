@@ -81,7 +81,9 @@ with the tool you used before.
 |---|---|---|
 | DJI's tool straight to `0x3c` | the message needs no route through `0x0e03` | `clock.c` needs another route on the Goggles 3 |
 | … in the mods' SELinux domain | mods may run DJI's tool | `tg_clock_set` cannot work from a mod |
-| "took effect … ms after the start" | about 200 ms, as on the N3 (`send_lead_ms`) | `send_lead_ms` per platform |
+| "took effect … ms after the start" | about 600 ms on the Goggles 3 (610 and 650 in the first runs, with Analog FPV on; 200 on the N3) | another `send_lead_ms` for the Goggles 3 |
+| "… ms behind" or "ahead of the time it was given" | close to 0: the program starts DJI's tool 600 ms early (`send_lead_ms`) | the same |
+| "the right time again … by tgd clock" | what `tg clock sync` runs on the goggles works | the detail says why DJI's tool was used instead |
 | `tg_clock_set`'s program; zones; zone kept | the same results as on the N3 | see the program's answer in the table |
 | head tracking on | the tool can share its bus address (test/diag) with the hub's helper | the hub itself has to send the message |
 | Analog FPV on | this route does not need `dji_gfsk_agent` | say so in docs/mods.md, or refuse |

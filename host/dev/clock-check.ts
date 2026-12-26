@@ -15,13 +15,14 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { connectDevice } from "../cli/src/adb.ts";
-import { formatZone, hostZoneMin, readClock, setClock, wholeHours, type ClockReading } from "../core/src/clock.ts";
+import { formatZone, hostZoneMin, readClock, wholeHours, type ClockReading } from "../core/src/clock.ts";
 import { device } from "../core/src/contract.ts";
 import { shOk, sleep, type Device } from "../core/src/device.ts";
 
 const C = device.clock;
 const AHEAD_MS = 600_000;          // far enough from the right time to be no accident
 const HUB = `${device.paths.current}/${device.files.hub}`;
+const TGD = `${device.paths.current}/${device.files.tgd}`;
 const DOMAIN = `runcon ${device.init.session_domain} `;
 const OUT = join(resolve(fileURLToPath(import.meta.url), "../../.."), "out");
 const STATE = join(OUT, "clock-check-state.json");
@@ -91,6 +92,14 @@ async function byHub(dev: Device, prefix: string, zone: number | "keep", kept: n
   return `${ok}; ${late < 0 ? `${-late} ms ahead of` : `${late} ms behind`} the time it was given`;
 }
 
+/** `tgd clock`, with the arguments core.link gives it. */
+async function byTgd(dev: Device, zone: number, ahead: number): Promise<string> {
+  const before = Date.now(), up = await uptime(dev), utc = Math.round((before + Date.now()) / 2 + ahead);
+  const r = await dev.sh(`${TGD} clock ${utc} ${zone} ${up} 2>&1`);
+  must(r.code === 0 && /^clock set$/m.test(r.out), `exit ${r.code}: ${tail(r.out)}`);
+  return expectClock(await readClock(dev), ahead, zone);
+}
+
 export async function check(dev: Device, o: Opts): Promise<Result[]> {
   const results: Result[] = [];
   const step = async (name: string, fn: () => Promise<string>): Promise<boolean> => {
@@ -103,12 +112,12 @@ export async function check(dev: Device, o: Opts): Promise<Result[]> {
     return r.result === "pass";
   };
   const home = wholeHours(hostZoneMin()) + 0, zoneB = home === -300 ? 60 : -300;
-  // core.hub's program where it is installed, as `tg clock sync`; else DJI's tool itself
+  // `tgd clock`, which core.link runs for `tg clock sync`; without this branch's build, DJI's tool itself
   const set = async (ahead: number, zone: number): Promise<string> => {
     let why: string;
-    try { return `${expectClock(await setClock(dev, { zoneMin: zone, time: () => Date.now() + ahead + zone * 60_000 }), ahead, zone)}; by core.hub's program`; }
+    try { return `${await byTgd(dev, zone, ahead)}; by tgd clock`; }
     catch (e) { why = message(e); }
-    return `${await byTool(dev, "", zone, ahead)}; by DJI's tool, as: ${why}`;
+    return `${await byTool(dev, "", zone, ahead)}; by DJI's tool, as tgd clock did not: ${why}`;
   };
   // in a half-hour zone the local time is the right one, as after `tg clock sync`
   const rightTime = () => step("the right time again", () => set((hostZoneMin() - home) * 60_000, home));
@@ -162,7 +171,7 @@ export async function check(dev: Device, o: Opts): Promise<Result[]> {
     const hubRoute = (prefix: string, zone: number | "keep", kept: number) => async () => { if (!hub) throw new Skip("not installed"); return byHub(dev, prefix, zone, kept); };
     await step("tg_clock_set's program, in the mods' domain", hubRoute(DOMAIN, home, home));
     if (all) {
-      await step("the same from the ADB shell, as `tg` runs it", hubRoute("", zoneB, zoneB));
+      await step("the same from the ADB shell", hubRoute("", zoneB, zoneB));
       await step("zone kept (a source without one, such as NTP)", hubRoute(DOMAIN, "keep", zoneB));
       await step("zone UTC", hubRoute(DOMAIN, 0, 0));
       await step("half-hour zone UTC+5:30, stored as UTC+5", hubRoute(DOMAIN, 330, 300));
